@@ -1,0 +1,54 @@
+"""Central configuration: paths, model, device, allowed inputs."""
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+# Project root = parent of the backend/ package.
+ROOT = Path(__file__).resolve().parent.parent
+
+STORAGE = ROOT / "storage"
+UPLOADS = STORAGE / "uploads"
+STEMS = STORAGE / "stems"
+STATIC = ROOT / "static"
+
+# Demucs model. htdemucs_6s -> 6 stems incl. guitar + piano.
+MODEL = "htdemucs_6s"
+DEVICE = "cuda"  # we hard-fail at startup if CUDA isn't available (see gpu.py)
+
+# Stems produced by htdemucs_6s, in a sensible mixer order.
+STEM_ORDER = ["vocals", "guitar", "piano", "bass", "drums", "other"]
+
+# Accepted upload types.
+AUDIO_EXTS = {".wav", ".mp3"}
+VIDEO_EXTS = {".mp4"}
+ALLOWED_EXTS = AUDIO_EXTS | VIDEO_EXTS
+
+# Use the venv's python (kept for any tooling that needs the interpreter path).
+PYTHON = sys.executable
+
+# Sample rate / channels we decode everything to (matches htdemucs).
+SAMPLE_RATE = 44100
+CHANNELS = 2
+
+
+def find_ffmpeg() -> str:
+    """Locate ffmpeg.exe. Prefer PATH; fall back to the winget Gyan.FFmpeg install."""
+    on_path = shutil.which("ffmpeg")
+    if on_path:
+        return on_path
+    import os
+
+    base = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
+    if base.is_dir():
+        for exe in base.glob("Gyan.FFmpeg*/**/bin/ffmpeg.exe"):
+            return str(exe)
+    raise RuntimeError(
+        "ffmpeg not found. Install it with: winget install --id Gyan.FFmpeg"
+    )
+
+
+def ensure_dirs() -> None:
+    for d in (STORAGE, UPLOADS, STEMS):
+        d.mkdir(parents=True, exist_ok=True)

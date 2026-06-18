@@ -1,0 +1,10 @@
+# NOTE: torch + torchaudio are installed SEPARATELY from the cu128 index
+# (see setup.ps1) because this machine has a Blackwell GPU (RTX 5080, sm_120)
+# which only works with PyTorch cu128 wheels. Do not add torch here or pip may
+# pull a CPU-only wheel.
+fastapi
+uvicorn[standard]
+python-multipart
+demucs
+soundfile
+yt-dlp

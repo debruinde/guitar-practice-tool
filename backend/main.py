@@ -1,0 +1,140 @@
+"""FastAPI app: upload -> Demucs separation -> serve stems + static player."""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import config, separation, youtube
+from .gpu import verify_cuda
+
+
+class YouTubeRequest(BaseModel):
+    url: str
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    config.ensure_dirs()
+    verify_cuda()  # fail loudly if the GPU isn't usable
+    yield
+
+
+app = FastAPI(title="Stem Separation Practice App", lifespan=lifespan)
+
+# Allow the Chrome extension's content script (origin https://www.youtube.com) to
+# reach this loopback-only personal server. No effect on the same-origin web app.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _find_upload(file_hash: str) -> Path | None:
+    for ext in config.ALLOWED_EXTS:
+        p = config.UPLOADS / f"{file_hash}{ext}"
+        if p.exists():
+            return p
+    return None
+
+
+@app.post("/api/upload")
+async def upload(file: UploadFile = File(...)):
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in config.ALLOWED_EXTS:
+        raise HTTPException(400, f"Unsupported type {ext!r}. Allowed: {sorted(config.ALLOWED_EXTS)}")
+
+    data = await file.read()
+    file_hash = separation.compute_hash(data)
+    dest = config.UPLOADS / f"{file_hash}{ext}"
+    if not dest.exists():
+        dest.write_bytes(data)
+
+    return {
+        "hash": file_hash,
+        "filename": file.filename,
+        "has_video": ext in config.VIDEO_EXTS,
+        "cached": separation.is_cached(file_hash),
+    }
+
+
+@app.post("/api/youtube")
+async def youtube_download(req: YouTubeRequest):
+    try:
+        return youtube.download(req.url)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/separate/{file_hash}")
+async def separate(file_hash: str):
+    src = _find_upload(file_hash)
+    if src is None:
+        raise HTTPException(404, "Upload not found; upload the file first.")
+    has_video = src.suffix.lower() in config.VIDEO_EXTS
+    try:
+        meta = separation.separate(src, file_hash, src.name, has_video)
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+    return meta
+
+
+@app.get("/api/meta/{file_hash}")
+async def meta(file_hash: str):
+    if not separation.is_cached(file_hash):
+        raise HTTPException(404, "Not separated yet.")
+    return separation.load_meta(file_hash)
+
+
+@app.get("/stems/{file_hash}/{stem}.wav")
+async def stem_file(file_hash: str, stem: str):
+    if stem not in config.STEM_ORDER:
+        raise HTTPException(404, "Unknown stem.")
+    path = separation.stem_dir(file_hash) / f"{stem}.wav"
+    if not path.exists():
+        raise HTTPException(404, "Stem not found.")
+    return FileResponse(path, media_type="audio/wav")
+
+
+@app.get("/media/{file_hash}")
+async def media(file_hash: str):
+    src = _find_upload(file_hash)
+    if src is None:
+        raise HTTPException(404, "Media not found.")
+    media_type = "video/mp4" if src.suffix.lower() == ".mp4" else "audio/mpeg"
+    return FileResponse(src, media_type=media_type)
+
+
+@app.post("/api/discard/{file_hash}")
+async def discard(file_hash: str):
+    """Delete a source's downloaded media, title, and stems. Idempotent."""
+    deleted: list[str] = []
+    src = _find_upload(file_hash)
+    if src is not None:
+        src.unlink(missing_ok=True)
+        deleted.append(src.name)
+    title = config.UPLOADS / f"{file_hash}.title"
+    if title.exists():
+        title.unlink(missing_ok=True)
+        deleted.append(title.name)
+    if separation.purge_stems(file_hash):
+        deleted.append(f"stems/{file_hash}")
+    return {"ok": True, "deleted": deleted}
+
+
+@app.get("/healthz")
+async def healthz():
+    return JSONResponse({"ok": True})
+
+
+# Static player at root. (Mounted last so /api routes take precedence.)
+app.mount("/", StaticFiles(directory=str(config.STATIC), html=True), name="static")

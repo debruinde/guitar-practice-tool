@@ -1,0 +1,341 @@
+"use strict";
+
+// ---------- DOM ----------
+const fileInput = document.getElementById("file-input");
+const fileDrop = document.getElementById("filedrop");
+const fileDropLabel = document.getElementById("filedrop-label");
+const ytUrl = document.getElementById("yt-url");
+const ytBtn = document.getElementById("yt-btn");
+const statusEl = document.getElementById("status");
+const playerPanel = document.getElementById("player-panel");
+const videoWrap = document.getElementById("video-wrap");
+const videoEl = document.getElementById("video");
+const playBtn = document.getElementById("play-btn");
+const timeEl = document.getElementById("time");
+const seekEl = document.getElementById("seek");
+const mixerEl = document.getElementById("mixer");
+const keepFiles = document.getElementById("keep-files");
+const discardBtn = document.getElementById("discard-btn");
+
+// ---------- Audio engine state ----------
+const ctx = new (window.AudioContext || window.webkitAudioContext)();
+const masterGain = ctx.createGain();
+masterGain.connect(ctx.destination);
+
+let stems = [];        // {name, buffer, gain, source, muted, solo, volume, el}
+let duration = 0;      // seconds
+let isPlaying = false;
+let startedAt = 0;     // ctx.currentTime at which current playback run began
+let offset = 0;        // playhead position (s) corresponding to startedAt
+let hasVideo = false;
+let rafId = null;
+let currentHash = null;  // source loaded into the player (for ephemeral cleanup)
+
+// ---------- Helpers ----------
+function setStatus(msg, kind) {
+  statusEl.hidden = false;
+  statusEl.className = "status" + (kind ? " " + kind : "");
+  if (kind === "loading") {
+    statusEl.innerHTML = '<span class="spinner"></span>' + msg;
+  } else {
+    statusEl.textContent = msg;
+  }
+}
+
+function fmt(t) {
+  if (!isFinite(t)) t = 0;
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60);
+  return m + ":" + String(s).padStart(2, "0");
+}
+
+function playhead() {
+  return isPlaying ? offset + (ctx.currentTime - startedAt) : offset;
+}
+
+const anySolo = () => stems.some((s) => s.solo);
+
+function effectiveGain(s) {
+  const muteBySolo = anySolo() && !s.solo;
+  return s.muted || muteBySolo ? 0 : s.volume;
+}
+
+function applyGains() {
+  for (const s of stems) {
+    s.gain.gain.setTargetAtTime(effectiveGain(s), ctx.currentTime, 0.01);
+    s.el.classList.toggle("dimmed", effectiveGain(s) === 0);
+  }
+}
+
+// ---------- Upload flow ----------
+fileInput.addEventListener("change", () => {
+  if (fileInput.files.length) handleFile(fileInput.files[0]);
+});
+fileDrop.addEventListener("dragover", (e) => { e.preventDefault(); fileDrop.classList.add("drag"); });
+fileDrop.addEventListener("dragleave", () => fileDrop.classList.remove("drag"));
+fileDrop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  fileDrop.classList.remove("drag");
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+
+async function handleFile(file) {
+  teardown();
+  fileDropLabel.textContent = file.name;
+  setStatus("Uploading…", "loading");
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    const up = await fetch("/api/upload", { method: "POST", body: fd });
+    if (!up.ok) throw new Error(await errText(up));
+    await separateAndLoad(await up.json());
+  } catch (err) {
+    setStatus("Error: " + (err && err.message ? err.message : err), "error");
+  }
+}
+
+ytBtn.addEventListener("click", () => handleYouTube());
+ytUrl.addEventListener("keydown", (e) => { if (e.key === "Enter") handleYouTube(); });
+
+async function handleYouTube() {
+  const url = ytUrl.value.trim();
+  if (!url) return;
+  teardown();
+  ytBtn.disabled = true;
+  setStatus("Downloading from YouTube…", "loading");
+  try {
+    const res = await fetch("/api/youtube", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    if (!res.ok) throw new Error(await errText(res));
+    await separateAndLoad(await res.json());
+  } catch (err) {
+    setStatus("Error: " + (err && err.message ? err.message : err), "error");
+  } finally {
+    ytBtn.disabled = false;
+  }
+}
+
+// Shared by both inputs: run separation (or load cache) and build the player.
+async function separateAndLoad(info) {
+  setStatus(info.cached ? "Loading cached stems…" : "Separating stems on GPU… (a few seconds)", "loading");
+  const sep = await fetch("/api/separate/" + info.hash, { method: "POST" });
+  if (!sep.ok) throw new Error(await errText(sep));
+  await loadStems(await sep.json());
+  statusEl.hidden = true;
+}
+
+// Pull a clean message out of a FastAPI error response ({"detail": ...}).
+async function errText(res) {
+  const raw = await res.text();
+  try { return JSON.parse(raw).detail || raw; } catch (_) { return raw; }
+}
+
+// ---------- Load + decode stems ----------
+async function loadStems(meta) {
+  duration = meta.duration || 0;
+  hasVideo = !!meta.has_video;
+
+  setStatus("Decoding stems…", "loading");
+  const loaded = await Promise.all(
+    meta.stems.map(async (name) => {
+      const res = await fetch(`/stems/${meta.hash}/${name}.wav`);
+      const buf = await res.arrayBuffer();
+      const audio = await ctx.decodeAudioData(buf);
+      const gain = ctx.createGain();
+      gain.connect(masterGain);
+      return { name, buffer: audio, gain, source: null, muted: false, solo: false, volume: 1 };
+    })
+  );
+  stems = loaded;
+  currentHash = meta.hash;
+  if (!duration && stems.length) duration = stems[0].buffer.duration;
+
+  buildMixer();
+  setupVideo(meta.hash);
+
+  playerPanel.hidden = false;
+  playBtn.disabled = false;
+  seekEl.disabled = false;
+  offset = 0;
+  isPlaying = false;
+  updateTransportUI();
+}
+
+function buildMixer() {
+  mixerEl.innerHTML = "";
+  for (const s of stems) {
+    const row = document.createElement("div");
+    row.className = "stem";
+
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = s.name;
+
+    const mute = document.createElement("button");
+    mute.className = "toggle mute";
+    mute.textContent = "Mute";
+    mute.addEventListener("click", () => { s.muted = !s.muted; mute.classList.toggle("active", s.muted); applyGains(); });
+
+    const solo = document.createElement("button");
+    solo.className = "toggle solo";
+    solo.textContent = "Solo";
+    solo.addEventListener("click", () => { s.solo = !s.solo; solo.classList.toggle("active", s.solo); applyGains(); });
+
+    const vol = document.createElement("input");
+    vol.className = "vol";
+    vol.type = "range"; vol.min = "0"; vol.max = "1"; vol.step = "0.01"; vol.value = "1";
+    const volVal = document.createElement("div");
+    volVal.className = "vol-val";
+    volVal.textContent = "100%";
+    vol.addEventListener("input", () => {
+      s.volume = parseFloat(vol.value);
+      volVal.textContent = Math.round(s.volume * 100) + "%";
+      applyGains();
+    });
+
+    row.append(name, mute, solo, vol, volVal);
+    s.el = row;
+    mixerEl.appendChild(row);
+  }
+  applyGains();
+}
+
+function setupVideo(hash) {
+  if (hasVideo) {
+    videoEl.src = "/media/" + hash;
+    videoEl.muted = true;
+    videoWrap.hidden = false;
+  } else {
+    videoEl.removeAttribute("src");
+    videoWrap.hidden = true;
+  }
+}
+
+// ---------- Transport ----------
+playBtn.addEventListener("click", () => (isPlaying ? pause() : play()));
+
+seekEl.addEventListener("input", () => {
+  const t = (parseFloat(seekEl.value) / 1000) * duration;
+  seekTo(t);
+});
+
+async function play() {
+  if (!stems.length) return;
+  if (ctx.state === "suspended") await ctx.resume();
+  if (offset >= duration) offset = 0;
+
+  const when = ctx.currentTime + 0.06; // small lookahead so all stems start together
+  for (const s of stems) {
+    const src = ctx.createBufferSource();
+    src.buffer = s.buffer;
+    src.connect(s.gain);
+    src.start(when, offset);
+    s.source = src;
+  }
+  startedAt = when;
+  isPlaying = true;
+
+  if (hasVideo) {
+    try { videoEl.currentTime = offset; await videoEl.play(); } catch (_) {}
+  }
+  updateTransportUI();
+  tick();
+}
+
+function pause() {
+  const at = playhead();
+  stopSources();
+  offset = Math.min(at, duration);
+  isPlaying = false;
+  if (hasVideo) videoEl.pause();
+  cancelAnimationFrame(rafId);
+  updateTransportUI();
+}
+
+function stopSources() {
+  for (const s of stems) {
+    if (s.source) {
+      try { s.source.stop(); } catch (_) {}
+      s.source.disconnect();
+      s.source = null;
+    }
+  }
+}
+
+function seekTo(t) {
+  const wasPlaying = isPlaying;
+  if (isPlaying) { stopSources(); isPlaying = false; }
+  offset = Math.max(0, Math.min(t, duration));
+  if (hasVideo) videoEl.currentTime = offset;
+  if (wasPlaying) play(); else updateTransportUI();
+}
+
+function tick() {
+  const t = playhead();
+  if (t >= duration) {
+    stopSources();
+    isPlaying = false;
+    offset = 0;
+    if (hasVideo) { videoEl.pause(); videoEl.currentTime = 0; }
+    updateTransportUI();
+    return;
+  }
+  // light video drift correction
+  if (hasVideo && Math.abs(videoEl.currentTime - t) > 0.3) videoEl.currentTime = t;
+  updateTransportUI();
+  rafId = requestAnimationFrame(tick);
+}
+
+function updateTransportUI() {
+  const t = Math.min(playhead(), duration);
+  timeEl.textContent = fmt(t) + " / " + fmt(duration);
+  if (document.activeElement !== seekEl) {
+    seekEl.value = duration ? Math.round((t / duration) * 1000) : 0;
+  }
+  playBtn.textContent = isPlaying ? "⏸ Pause" : "▶ Play";
+}
+
+function teardown() {
+  // Ephemeral cleanup: discard the previous source unless the user kept it.
+  if (currentHash && !keepFiles.checked) discardHash(currentHash, false);
+  currentHash = null;
+
+  stopSources();
+  cancelAnimationFrame(rafId);
+  for (const s of stems) s.gain.disconnect();
+  stems = [];
+  isPlaying = false;
+  offset = 0;
+  duration = 0;
+  playerPanel.hidden = true;
+  playBtn.disabled = true;
+  seekEl.disabled = true;
+}
+
+// Delete a source's downloaded media + stems on the server. Fire-and-forget.
+function discardHash(hash, beacon) {
+  const url = "/api/discard/" + hash;
+  if (beacon && navigator.sendBeacon) {
+    navigator.sendBeacon(url);  // survives tab close
+  } else {
+    fetch(url, { method: "POST", keepalive: true }).catch(() => {});
+  }
+}
+
+// Manual "Discard now": delete current source and reset the player.
+discardBtn.addEventListener("click", () => {
+  if (currentHash) discardHash(currentHash, false);
+  currentHash = null;
+  teardown();
+  fileDropLabel.textContent = "Choose a .wav, .mp3, or .mp4 file";
+  ytUrl.value = "";
+  setStatus("Discarded. Files removed from disk.", null);
+});
+
+// On tab close / navigation away, clean up unless the user opted to keep.
+window.addEventListener("pagehide", () => {
+  if (currentHash && !keepFiles.checked) discardHash(currentHash, true);
+});

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body {
+      width: 240px; margin: 0; padding: 14px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: #1e2128; color: #e7e9ee;
+    }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    .status { font-size: 12px; margin-bottom: 12px; display: flex; align-items: center; gap: 7px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #9aa1ad; }
+    .dot.ok { background: #38d39f; }
+    .dot.bad { background: #ff6b6b; }
+    label { font-size: 12px; display: flex; align-items: center; gap: 7px; cursor: pointer; }
+    label input { accent-color: #4f9cff; }
+    .hint { color: #9aa1ad; font-size: 11px; margin-top: 12px; line-height: 1.4; }
+    a { color: #4f9cff; }
+  </style>
+</head>
+<body>
+  <h1>🎸 Stem Practice</h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="status-text">Checking backend…</span></div>
+  <label><input type="checkbox" id="keep-default" /> Keep files by default</label>
+  <div class="hint">
+    On a YouTube video, click <b>🎸 Remove Stems</b> in the player bar.
+    Requires the local backend running at 127.0.0.1:8000.
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

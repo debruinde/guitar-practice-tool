@@ -1,0 +1,72 @@
+/* Control-bar button */
+.sp-btn {
+  font-size: 12px !important;
+  width: auto !important;
+  padding: 0 10px !important;
+  opacity: 0.9;
+  color: #fff;
+  white-space: nowrap;
+}
+.sp-btn:hover { opacity: 1; }
+
+/* Floating mixer panel */
+#sp-panel {
+  position: fixed;
+  left: 16px;
+  top: 70px;
+  width: 290px;
+  background: #1e2128;
+  color: #e7e9ee;
+  border: 1px solid #313643;
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  z-index: 2147483647;
+  display: none;
+  padding: 12px 14px;
+}
+.sp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.sp-title { font-weight: 600; font-size: 14px; }
+.sp-x { background: transparent; border: none; color: #9aa1ad; cursor: pointer; font-size: 14px; }
+.sp-x:hover { color: #fff; }
+
+.sp-status { color: #9aa1ad; font-size: 12px; margin-bottom: 10px; min-height: 16px; }
+.sp-spin {
+  display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px;
+  border: 2px solid #313643; border-top-color: #4f9cff; border-radius: 50%;
+  animation: sp-spin 0.8s linear infinite;
+}
+@keyframes sp-spin { to { transform: rotate(360deg); } }
+
+.sp-speed { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+.sp-speed-label { color: #9aa1ad; font-size: 12px; margin-right: 2px; }
+.sp-rate {
+  border: 1px solid #313643; background: transparent; color: #9aa1ad;
+  border-radius: 5px; padding: 4px 8px; cursor: pointer; font-size: 11px; font-weight: 600;
+}
+.sp-rate.on { background: #4f9cff; color: #06121f; border-color: #4f9cff; }
+
+.sp-mixer { display: flex; flex-direction: column; gap: 6px; }
+.sp-stem {
+  display: grid;
+  grid-template-columns: 56px 46px 46px 1fr;
+  align-items: center; gap: 7px;
+  background: #262a33; border: 1px solid #313643; border-radius: 8px; padding: 6px 8px;
+}
+.sp-name { font-size: 12px; font-weight: 600; text-transform: capitalize; }
+.sp-t {
+  border: 1px solid #313643; background: transparent; color: #9aa1ad;
+  border-radius: 5px; padding: 4px 0; cursor: pointer; font-size: 11px; font-weight: 600;
+}
+.sp-mute.on { background: #ff6b6b; color: #2a0b0b; border-color: #ff6b6b; }
+.sp-solo.on { background: #38d39f; color: #042a20; border-color: #38d39f; }
+.sp-vol { accent-color: #4f9cff; width: 100%; }
+
+.sp-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+.sp-keep { color: #9aa1ad; font-size: 12px; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.sp-keep input { accent-color: #4f9cff; }
+.sp-discard {
+  background: transparent; color: #ff6b6b; border: 1px solid #313643;
+  border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 12px;
+}
+.sp-discard:hover { border-color: #ff6b6b; }

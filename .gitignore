@@ -1,0 +1,5 @@
+.venv/
+storage/uploads/
+storage/stems/
+__pycache__/
+*.pyc

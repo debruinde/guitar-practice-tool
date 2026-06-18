@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stem Separation Practice</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <h1>🎸 Stem Separation Practice</h1>
+    <p class="sub">Upload a song, mute the part you want to play, jam along.</p>
+  </header>
+
+  <main>
+    <section id="upload-panel" class="panel">
+      <div class="yt-row">
+        <input id="yt-url" class="yt-url" type="text" placeholder="Paste a YouTube URL…" />
+        <button id="yt-btn" class="yt-btn">Load</button>
+      </div>
+      <div class="divider"><span>or</span></div>
+      <label class="filedrop" id="filedrop">
+        <input type="file" id="file-input" accept=".wav,.mp3,.mp4" hidden />
+        <span id="filedrop-label">Choose a .wav, .mp3, or .mp4 file</span>
+      </label>
+      <div id="status" class="status" hidden></div>
+    </section>
+
+    <section id="player-panel" class="panel" hidden>
+      <div id="video-wrap" hidden>
+        <video id="video" muted playsinline></video>
+      </div>
+
+      <div class="transport">
+        <button id="play-btn" class="play-btn" disabled>▶ Play</button>
+        <span id="time" class="time">0:00 / 0:00</span>
+        <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" disabled />
+      </div>
+
+      <div id="mixer" class="mixer"></div>
+
+      <div class="player-footer">
+        <label class="keep"><input type="checkbox" id="keep-files" /> Keep files when done</label>
+        <button id="discard-btn" class="discard-btn">Discard now</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
