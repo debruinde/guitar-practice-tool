@@ -14,8 +14,11 @@ const playBtn = document.getElementById("play-btn");
 const timeEl = document.getElementById("time");
 const seekEl = document.getElementById("seek");
 const mixerEl = document.getElementById("mixer");
-const keepFiles = document.getElementById("keep-files");
-const discardBtn = document.getElementById("discard-btn");
+const statusPill = document.getElementById("status-pill");
+const statusPillText = document.getElementById("status-pill-text");
+const storageList = document.getElementById("storage-list");
+const storageTotal = document.getElementById("storage-total");
+const clearAllBtn = document.getElementById("clear-all-btn");
 
 // ---------- Audio engine state ----------
 const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -125,6 +128,7 @@ async function separateAndLoad(info) {
   if (!sep.ok) throw new Error(await errText(sep));
   await loadStems(await sep.json());
   statusEl.hidden = true;
+  refreshStorage();
 }
 
 // Pull a clean message out of a FastAPI error response ({"detail": ...}).
@@ -299,10 +303,7 @@ function updateTransportUI() {
 }
 
 function teardown() {
-  // Ephemeral cleanup: discard the previous source unless the user kept it.
-  if (currentHash && !keepFiles.checked) discardHash(currentHash, false);
   currentHash = null;
-
   stopSources();
   cancelAnimationFrame(rafId);
   for (const s of stems) s.gain.disconnect();
@@ -315,27 +316,66 @@ function teardown() {
   seekEl.disabled = true;
 }
 
-// Delete a source's downloaded media + stems on the server. Fire-and-forget.
-function discardHash(hash, beacon) {
-  const url = "/api/discard/" + hash;
-  if (beacon && navigator.sendBeacon) {
-    navigator.sendBeacon(url);  // survives tab close
-  } else {
-    fetch(url, { method: "POST", keepalive: true }).catch(() => {});
+// ---------- Backend status pill ----------
+async function pollHealth() {
+  try {
+    const r = await fetch("/healthz", { cache: "no-store" });
+    if (r.ok) { statusPill.className = "status-pill ok"; statusPillText.textContent = "Backend running"; return; }
+  } catch (_) {}
+  statusPill.className = "status-pill bad";
+  statusPillText.textContent = "Backend offline";
+}
+pollHealth();
+setInterval(pollHealth, 5000);
+
+// ---------- Storage card ----------
+async function refreshStorage() {
+  let data;
+  try {
+    const r = await fetch("/api/storage", { cache: "no-store" });
+    data = await r.json();
+  } catch (_) { return; }
+
+  storageTotal.textContent = data.items.length
+    ? `${data.items.length} item${data.items.length > 1 ? "s" : ""} · ${data.total_mb} MB`
+    : "0 MB";
+  clearAllBtn.disabled = data.items.length === 0;
+
+  storageList.innerHTML = "";
+  if (!data.items.length) {
+    const empty = document.createElement("div");
+    empty.className = "storage-empty";
+    empty.textContent = "No stored files.";
+    storageList.appendChild(empty);
+    return;
+  }
+  for (const it of data.items) {
+    const row = document.createElement("div");
+    row.className = "storage-item";
+    row.innerHTML = `
+      <span class="si-badge">${it.has_video ? "Video" : "Audio"}</span>
+      <span class="si-title">${escapeHtml(it.title)}</span>
+      <span class="si-size">${it.size_mb} MB</span>
+      <button class="si-del">Delete</button>`;
+    row.querySelector(".si-del").addEventListener("click", async () => {
+      await fetch("/api/discard/" + it.hash, { method: "POST" });
+      if (it.hash === currentHash) { teardown(); statusEl.hidden = true; }
+      refreshStorage();
+    });
+    storageList.appendChild(row);
   }
 }
 
-// Manual "Discard now": delete current source and reset the player.
-discardBtn.addEventListener("click", () => {
-  if (currentHash) discardHash(currentHash, false);
-  currentHash = null;
+clearAllBtn.addEventListener("click", async () => {
+  await fetch("/api/storage/clear", { method: "POST" });
   teardown();
-  fileDropLabel.textContent = "Choose a .wav, .mp3, or .mp4 file";
-  ytUrl.value = "";
-  setStatus("Discarded. Files removed from disk.", null);
+  statusEl.hidden = true;
+  refreshStorage();
 });
 
-// On tab close / navigation away, clean up unless the user opted to keep.
-window.addEventListener("pagehide", () => {
-  if (currentHash && !keepFiles.checked) discardHash(currentHash, true);
-});
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+refreshStorage();

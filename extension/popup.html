@@ -4,28 +4,26 @@
   <meta charset="UTF-8" />
   <style>
     body {
-      width: 240px; margin: 0; padding: 14px;
+      width: 250px; margin: 0; padding: 14px;
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background: #1e2128; color: #e7e9ee;
+      background: #1b1e26; color: #e9ebf0;
     }
     h1 { font-size: 14px; margin: 0 0 10px; }
     .status { font-size: 12px; margin-bottom: 12px; display: flex; align-items: center; gap: 7px; }
-    .dot { width: 9px; height: 9px; border-radius: 50%; background: #9aa1ad; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #6b7280; }
     .dot.ok { background: #38d39f; }
     .dot.bad { background: #ff6b6b; }
-    label { font-size: 12px; display: flex; align-items: center; gap: 7px; cursor: pointer; }
-    label input { accent-color: #4f9cff; }
-    .hint { color: #9aa1ad; font-size: 11px; margin-top: 12px; line-height: 1.4; }
-    a { color: #4f9cff; }
+    .hint { color: #9aa1ad; font-size: 11px; line-height: 1.5; }
+    b { color: #e9ebf0; }
   </style>
 </head>
 <body>
   <h1>🎸 Stem Practice</h1>
   <div class="status"><span class="dot" id="dot"></span><span id="status-text">Checking backend…</span></div>
-  <label><input type="checkbox" id="keep-default" /> Keep files by default</label>
   <div class="hint">
-    On a YouTube video, click <b>🎸 Remove Stems</b> in the player bar.
-    Requires the local backend running at 127.0.0.1:8000.
+    Launch the <b>Stem Practice</b> desktop app (it runs the backend), then on a YouTube video click
+    <b>🎸 Remove Stems</b> in the player bar. Minimize the panel with <b>–</b>; closing it asks whether
+    to delete the stems.
   </div>
   <script src="popup.js"></script>
 </body>

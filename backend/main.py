@@ -114,8 +114,7 @@ async def media(file_hash: str):
     return FileResponse(src, media_type=media_type)
 
 
-@app.post("/api/discard/{file_hash}")
-async def discard(file_hash: str):
+def _discard_hash(file_hash: str) -> list[str]:
     """Delete a source's downloaded media, title, and stems. Idempotent."""
     deleted: list[str] = []
     src = _find_upload(file_hash)
@@ -128,13 +127,73 @@ async def discard(file_hash: str):
         deleted.append(title.name)
     if separation.purge_stems(file_hash):
         deleted.append(f"stems/{file_hash}")
-    return {"ok": True, "deleted": deleted}
+    return deleted
+
+
+def _dir_size_bytes(path: Path) -> int:
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+
+@app.post("/api/discard/{file_hash}")
+async def discard(file_hash: str):
+    return {"ok": True, "deleted": _discard_hash(file_hash)}
+
+
+@app.get("/api/storage")
+async def storage():
+    """List cached items (separated stem sets) and total size on disk."""
+    items = []
+    total = 0
+    if config.STEMS.exists():
+        for d in sorted(config.STEMS.iterdir()):
+            if not d.is_dir():
+                continue
+            h = d.name
+            size = _dir_size_bytes(d)
+            src = _find_upload(h)
+            if src is not None:
+                size += src.stat().st_size
+            meta = separation.load_meta(h) if separation.is_cached(h) else {}
+            title_file = config.UPLOADS / f"{h}.title"
+            if title_file.exists():
+                title = title_file.read_text(encoding="utf-8")  # YouTube video title
+            else:
+                title = meta.get("filename", h)                 # uploaded filename
+            items.append({
+                "hash": h,
+                "title": title,
+                "has_video": meta.get("has_video", False),
+                "size_mb": round(size / (1024 * 1024), 1),
+            })
+            total += size
+    return {"items": items, "total_mb": round(total / (1024 * 1024), 1)}
+
+
+@app.post("/api/storage/clear")
+async def storage_clear():
+    """Discard every cached item."""
+    cleared = 0
+    if config.STEMS.exists():
+        for d in [p for p in config.STEMS.iterdir() if p.is_dir()]:
+            _discard_hash(d.name)
+            cleared += 1
+    # Sweep any orphaned uploads (e.g. interrupted .part downloads or kept media).
+    if config.UPLOADS.exists():
+        for f in config.UPLOADS.iterdir():
+            if f.is_file():
+                f.unlink(missing_ok=True)
+    return {"ok": True, "cleared": cleared}
 
 
 @app.get("/healthz")
 async def healthz():
     return JSONResponse({"ok": True})
 
+
+# Brand assets (icon) used by the web UI.
+_ASSETS = config.ROOT / "assets"
+if _ASSETS.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(_ASSETS)), name="assets")
 
 # Static player at root. (Mounted last so /api routes take precedence.)
 app.mount("/", StaticFiles(directory=str(config.STATIC), html=True), name="static")

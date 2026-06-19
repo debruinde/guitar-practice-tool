@@ -27,8 +27,29 @@
 }
 .sp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .sp-title { font-weight: 600; font-size: 14px; }
-.sp-x { background: transparent; border: none; color: #9aa1ad; cursor: pointer; font-size: 14px; }
-.sp-x:hover { color: #fff; }
+.sp-head-btns { display: flex; gap: 4px; }
+.sp-icon {
+  background: transparent; border: none; color: #9aa1ad; cursor: pointer;
+  font-size: 14px; line-height: 1; width: 22px; height: 22px; border-radius: 5px;
+}
+.sp-icon:hover { color: #fff; background: #262a33; }
+
+/* Collapsed: show only the header bar. */
+#sp-panel.sp-collapsed { width: auto; padding-bottom: 10px; }
+#sp-panel.sp-collapsed .sp-head { margin-bottom: 0; }
+#sp-panel.sp-collapsed .sp-body,
+#sp-panel.sp-collapsed .sp-modal { display: none; }
+
+/* Confirm-on-close modal. */
+.sp-modal { margin-top: 10px; border-top: 1px solid #313643; padding-top: 12px; }
+.sp-modal-text { font-size: 13px; margin-bottom: 10px; }
+.sp-modal-btns { display: flex; gap: 8px; justify-content: flex-end; }
+.sp-mbtn {
+  border: 1px solid #313643; background: #262a33; color: #e7e9ee;
+  border-radius: 7px; padding: 7px 14px; cursor: pointer; font-size: 12px; font-weight: 600;
+}
+.sp-mbtn:hover { border-color: #4a5160; }
+.sp-mbtn.danger { background: #ff6b6b; color: #2a0b0b; border-color: #ff6b6b; }
 
 .sp-status { color: #9aa1ad; font-size: 12px; margin-bottom: 10px; min-height: 16px; }
 .sp-spin {
@@ -61,12 +82,3 @@
 .sp-mute.on { background: #ff6b6b; color: #2a0b0b; border-color: #ff6b6b; }
 .sp-solo.on { background: #38d39f; color: #042a20; border-color: #38d39f; }
 .sp-vol { accent-color: #4f9cff; width: 100%; }
-
-.sp-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
-.sp-keep { color: #9aa1ad; font-size: 12px; display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.sp-keep input { accent-color: #4f9cff; }
-.sp-discard {
-  background: transparent; color: #ff6b6b; border: 1px solid #313643;
-  border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 12px;
-}
-.sp-discard:hover { border-color: #ff6b6b; }

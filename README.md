@@ -26,15 +26,21 @@ sm_120 / Blackwell), Demucs, and FastAPI.
 > `https://download.pytorch.org/whl/cu128` index.
 
 ## Run
-**Easiest:** double-click **`serve.bat`** to start the backend (a console window stays open while it
-runs). To stop, close that window or double-click **`stop.bat`** — nothing runs in the background
-once it's closed, so you control exactly when it's on.
-
-Or from a terminal:
+**Desktop app (recommended).** First time, create the desktop icon:
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload
+powershell -ExecutionPolicy Bypass -File .\install-shortcut.ps1
 ```
-Open <http://127.0.0.1:8000>, then either **paste a YouTube URL** or **choose a file**. Wait a few
+Then double-click **Stem Practice** on your Desktop. A native window opens **and the backend starts**;
+close the window and the backend stops. Nothing runs in the background otherwise, and the status pill
+in the app header shows when the backend is up. The Chrome extension talks to the same backend while
+the window is open.
+
+**Alternatives:** double-click **`serve.bat`** (console window) / **`stop.bat`**, or run from a
+terminal:
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app
+```
+In the app, either **paste a YouTube URL** or **choose a file**. Wait a few
 seconds for separation, then use the mixer: **Mute** drops a stem, **Solo** isolates it, the slider
 sets its volume, and the transport keeps everything sample-accurately in sync. For YouTube/`.mp4`
 the video plays muted alongside, so you watch with the chosen parts removed. Results are cached
@@ -56,11 +62,15 @@ Separate + remove stems directly on the YouTube watch page — no separate tab.
 The extension talks to the local backend at `127.0.0.1:8000` (the popup shows whether it's reachable).
 Ads are detected and handed back to YouTube's audio automatically, then stems re-engage afterward.
 
-## Ephemeral by default (storage cleanup)
-Separation is fast, so downloaded videos + stems are **deleted automatically when you're done**
-(close the tab, navigate to another video, or click **Discard now**). To keep a result, tick
-**Keep files** in the web player, or **Keep after** in the extension panel (the extension popup also
-has a "Keep files by default" toggle). Cleanup is handled by `POST /api/discard/{id}`.
+## Storage / cleanup
+Separated stems are cached on disk so replays are instant. You control deletion explicitly:
+- **In the extension**, closing the panel (✕ or toggling off) pops up **Delete / Keep** for that
+  video. The panel can also be **minimized** (the `–` button) to stay out of the way.
+- **In the app**, the **Stored files** card lists everything cached with per-item **Delete** and a
+  **Clear all** button, so leftovers are easy to see and remove.
+
+Cleanup is handled by `POST /api/discard/{id}`; the app uses `GET /api/storage` and
+`POST /api/storage/clear`.
 
 ## How it works
 - **Backend** (`backend/`): FastAPI. On startup `gpu.verify_cuda()` runs a real CUDA op and aborts

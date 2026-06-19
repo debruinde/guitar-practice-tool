@@ -8,3 +8,4 @@ python-multipart
 demucs
 soundfile
 yt-dlp
+pywebview

@@ -3,46 +3,68 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Stem Separation Practice</title>
+  <title>Stem Practice</title>
+  <link rel="icon" href="/assets/icon.png" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header>
-    <h1>🎸 Stem Separation Practice</h1>
-    <p class="sub">Upload a song, mute the part you want to play, jam along.</p>
+  <header class="appbar">
+    <div class="brand">
+      <img class="brand-mark" src="/assets/icon.png" alt="" />
+      <div class="brand-text">
+        <span class="brand-title">Stem Practice</span>
+        <span class="brand-sub">Separate songs into stems and play along</span>
+      </div>
+    </div>
+    <div class="status-pill" id="status-pill"><span class="dot"></span><span id="status-pill-text">Connecting…</span></div>
   </header>
 
   <main>
-    <section id="upload-panel" class="panel">
+    <!-- SOURCE -->
+    <section class="card" id="source-card">
+      <h2 class="card-title">Load a song</h2>
       <div class="yt-row">
         <input id="yt-url" class="yt-url" type="text" placeholder="Paste a YouTube URL…" />
-        <button id="yt-btn" class="yt-btn">Load</button>
+        <button id="yt-btn" class="btn btn-primary">Load</button>
       </div>
       <div class="divider"><span>or</span></div>
       <label class="filedrop" id="filedrop">
         <input type="file" id="file-input" accept=".wav,.mp3,.mp4" hidden />
-        <span id="filedrop-label">Choose a .wav, .mp3, or .mp4 file</span>
+        <span class="filedrop-icon">⬆</span>
+        <span id="filedrop-label">Drop a .wav, .mp3, or .mp4 file — or click to browse</span>
       </label>
       <div id="status" class="status" hidden></div>
     </section>
 
-    <section id="player-panel" class="panel" hidden>
+    <!-- PLAYER -->
+    <section class="card" id="player-panel" hidden>
+      <h2 class="card-title" id="player-title">Mixer</h2>
       <div id="video-wrap" hidden>
         <video id="video" muted playsinline></video>
       </div>
 
       <div class="transport">
-        <button id="play-btn" class="play-btn" disabled>▶ Play</button>
+        <button id="play-btn" class="btn btn-play" disabled>▶ Play</button>
         <span id="time" class="time">0:00 / 0:00</span>
         <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" disabled />
       </div>
 
       <div id="mixer" class="mixer"></div>
+    </section>
 
-      <div class="player-footer">
-        <label class="keep"><input type="checkbox" id="keep-files" /> Keep files when done</label>
-        <button id="discard-btn" class="discard-btn">Discard now</button>
+    <!-- STORAGE -->
+    <section class="card" id="storage-card">
+      <div class="card-head">
+        <h2 class="card-title">Stored files</h2>
+        <div class="card-head-right">
+          <span class="muted" id="storage-total">—</span>
+          <button id="clear-all-btn" class="btn btn-ghost-danger">Clear all</button>
+        </div>
       </div>
+      <p class="muted small" id="storage-note">
+        Separated stems are kept on disk so replays are instant. Delete what you don't need.
+      </p>
+      <div id="storage-list" class="storage-list"></div>
     </section>
   </main>
 
