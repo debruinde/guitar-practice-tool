@@ -1,14 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "Stem Practice — Remove Stems on YouTube",
-  "version": "0.1.0",
-  "description": "Mute YouTube's audio and play it back with chosen instrument stems removed, synced to the video. Requires the local Stem Practice backend running on 127.0.0.1:8000.",
-  "permissions": ["storage", "tabs"],
+  "name": "Stem Practice — Send to App",
+  "version": "0.2.0",
+  "description": "Send the YouTube video you're watching to the local Stem Practice app, which separates it into stems and plays it for practice. Requires the Stem Practice app running on 127.0.0.1:8000.",
   "host_permissions": [
     "http://127.0.0.1:8000/*",
     "https://www.youtube.com/*"
   ],
-  "background": { "service_worker": "background.js" },
   "content_scripts": [
     {
       "matches": ["https://www.youtube.com/watch*"],

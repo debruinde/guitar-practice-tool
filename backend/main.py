@@ -73,6 +73,30 @@ async def upload(file: UploadFile = File(...)):
     }
 
 
+# Pending "load this song" request from the Chrome extension. The app's web UI
+# polls /api/queue/poll and loads it. Single local user, so a module global is fine.
+_pending_url: str | None = None
+
+
+@app.post("/api/queue")
+async def queue(req: YouTubeRequest):
+    global _pending_url
+    try:
+        youtube.extract_id(req.url)  # reject non-YouTube URLs up front
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    _pending_url = req.url
+    return {"ok": True}
+
+
+@app.get("/api/queue/poll")
+async def queue_poll():
+    """Return the pending URL (if any) and consume it."""
+    global _pending_url
+    url, _pending_url = _pending_url, None
+    return {"url": url}
+
+
 @app.post("/api/youtube")
 async def youtube_download(req: YouTubeRequest):
     try:

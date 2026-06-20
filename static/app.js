@@ -117,6 +117,8 @@ fileDrop.addEventListener("drop", (e) => {
 
 async function handleFile(file) {
   teardown();
+  if (loadingSource) return;
+  loadingSource = true;
   fileDropLabel.textContent = file.name;
   setStatus("Uploading…", "loading");
   try {
@@ -127,15 +129,20 @@ async function handleFile(file) {
     await separateAndLoad(await up.json());
   } catch (err) {
     setStatus("Error: " + (err && err.message ? err.message : err), "error");
+  } finally {
+    loadingSource = false;
   }
 }
 
-ytBtn.addEventListener("click", () => handleYouTube());
-ytUrl.addEventListener("keydown", (e) => { if (e.key === "Enter") handleYouTube(); });
+ytBtn.addEventListener("click", () => handleYouTubeUrl(ytUrl.value.trim()));
+ytUrl.addEventListener("keydown", (e) => { if (e.key === "Enter") handleYouTubeUrl(ytUrl.value.trim()); });
 
-async function handleYouTube() {
-  const url = ytUrl.value.trim();
-  if (!url) return;
+let loadingSource = false;  // guards against overlapping loads (e.g. queue poll)
+
+async function handleYouTubeUrl(url) {
+  if (!url || loadingSource) return;
+  loadingSource = true;
+  ytUrl.value = url;
   teardown();
   ytBtn.disabled = true;
   setStatus("Downloading from YouTube…", "loading");
@@ -151,6 +158,7 @@ async function handleYouTube() {
     setStatus("Error: " + (err && err.message ? err.message : err), "error");
   } finally {
     ytBtn.disabled = false;
+    loadingSource = false;
   }
 }
 
@@ -419,6 +427,18 @@ pollHealth();
 setInterval(pollHealth, 5000);
 window.addEventListener("focus", pollHealth);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollHealth(); });
+
+// ---------- "Send to app" queue (from the Chrome extension) ----------
+// The extension POSTs a YouTube URL to the backend; we poll for it and load it.
+async function pollQueue() {
+  if (loadingSource) return;
+  try {
+    const r = await fetch("/api/queue/poll", { cache: "no-store" });
+    const { url } = await r.json();
+    if (url) handleYouTubeUrl(url);  // loads ready-to-play; user presses Play
+  } catch (_) {}
+}
+setInterval(pollQueue, 1500);
 
 // ---------- Storage card ----------
 async function refreshStorage() {
