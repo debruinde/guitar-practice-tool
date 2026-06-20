@@ -3,3 +3,6 @@ storage/uploads/
 storage/stems/
 __pycache__/
 *.pyc
+# scratch / temp files used during development
+_*
+*.log
