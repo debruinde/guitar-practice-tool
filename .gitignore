@@ -6,3 +6,5 @@ __pycache__/
 # scratch / temp files used during development
 _*
 *.log
+# YouTube auth cookies (sensitive — never commit)
+youtube_cookies.txt

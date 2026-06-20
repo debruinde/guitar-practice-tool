@@ -42,6 +42,13 @@ PYTHON = sys.executable
 SAMPLE_RATE = 44100
 CHANNELS = 2
 
+# YouTube auth. YouTube increasingly requires a signed-in session ("confirm you're
+# not a bot"). Export your youtube.com cookies to this file (see README) and yt-dlp
+# will use it — this works while Chrome stays open (a static file, no DB lock).
+# Optionally, set YT_COOKIES_BROWSER to read cookies from a *closed* browser instead.
+YT_COOKIE_FILE = ROOT / "youtube_cookies.txt"
+YT_COOKIES_BROWSER: str | None = None  # e.g. "edge", "firefox", "chrome"
+
 
 def find_ffmpeg() -> str:
     """Locate ffmpeg.exe. Prefer PATH; fall back to the winget Gyan.FFmpeg install."""

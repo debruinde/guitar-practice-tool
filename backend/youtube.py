@@ -38,10 +38,16 @@ def extract_id(url: str) -> str:
 
 def _friendly_error(exc: Exception) -> str:
     msg = str(exc).lower()
+    if "sign in to confirm you" in msg or "not a bot" in msg or "could not copy chrome cookie" in msg:
+        if config.YT_COOKIE_FILE.exists():
+            return ("YouTube rejected the saved cookies — they may have expired. Re-export your "
+                    "youtube.com cookies to youtube_cookies.txt (see README).")
+        return ("YouTube needs a signed-in session for this video. Export your youtube.com cookies "
+                f"to '{config.YT_COOKIE_FILE.name}' in the app folder, then try again (see README).")
     if "private" in msg:
         return "This video is private."
     if "age" in msg and "confirm" in msg or "sign in to confirm your age" in msg:
-        return "This video is age-restricted and can't be downloaded without sign-in."
+        return "This video is age-restricted; export your YouTube cookies (see README)."
     if "not available in your country" in msg or "geo" in msg:
         return "This video isn't available in your region."
     if "unavailable" in msg or "removed" in msg or "does not exist" in msg:
@@ -71,6 +77,11 @@ def download(url: str) -> dict:
         "no_warnings": True,
         "nocheckcertificate": True,
     }
+    # Authenticate with YouTube if cookies are available (handles the bot check).
+    if config.YT_COOKIE_FILE.exists():
+        opts["cookiefile"] = str(config.YT_COOKIE_FILE)
+    elif config.YT_COOKIES_BROWSER:
+        opts["cookiesfrombrowser"] = (config.YT_COOKIES_BROWSER,)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)

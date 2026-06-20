@@ -49,6 +49,21 @@ the video plays muted alongside, so you watch with the chosen parts removed. Res
 > YouTube note: downloading is for **personal practice only**. Some videos (private, age-restricted,
 > region-locked) can't be downloaded and will show a friendly error.
 
+### YouTube "sign in to confirm you're not a bot"
+YouTube increasingly requires a signed-in session to download. If you hit that error, give the app
+your YouTube cookies (one-time; works while Chrome stays open):
+
+1. In Chrome, install a cookies exporter such as **"Get cookies.txt LOCALLY"** (open-source).
+2. Go to **youtube.com** (signed in), click the extension, and **Export** in the *Netscape*
+   `cookies.txt` format.
+3. Save the file as **`youtube_cookies.txt`** in the app folder
+   (`...\Guitar Practice Tool\youtube_cookies.txt`).
+
+The app auto-detects it and uses it for downloads. The file is gitignored (it contains your login —
+keep it private). Cookies expire eventually; if downloads start failing again, just re-export.
+Alternatively, set `YT_COOKIES_BROWSER` in [backend/config.py](backend/config.py) to read cookies from
+a **closed** browser instead.
+
 ## Chrome extension (in-page on YouTube)
 Separate + remove stems directly on the YouTube watch page — no separate tab.
 
