@@ -15,13 +15,25 @@ HOST = "127.0.0.1"
 PORT = 8000
 URL = f"http://{HOST}:{PORT}"
 ROOT = Path(__file__).resolve().parent
-ICON = ROOT / "assets" / "icon.png"
+ICON = ROOT / "assets" / "icon.ico"  # Windows window icon must be .ico, not .png
 
 
 def _server_alive() -> bool:
     try:
         with urllib.request.urlopen(f"{URL}/healthz", timeout=1) as r:
             return r.status == 200
+    except Exception:
+        return False
+
+
+def _icon_is_valid(path: Path) -> bool:
+    """True only if the file loads as a Windows .NET icon (so it can't crash pywebview)."""
+    try:
+        import clr  # provided by pythonnet (a pywebview dependency)
+        clr.AddReference("System.Drawing")
+        from System.Drawing import Icon
+        Icon(str(path)).Dispose()
+        return True
     except Exception:
         return False
 
@@ -78,9 +90,11 @@ def main() -> None:
         width=1180, height=820, min_size=(900, 640),
         background_color="#101218",  # no white flash while the page loads
     )
+    # Only pass the icon if it actually loads as a Windows icon — a bad icon throws
+    # on pywebview's .NET GUI thread and would crash the whole app (window + backend).
     start_kwargs = {}
-    if ICON.exists():
-        start_kwargs["icon"] = str(ICON)  # pywebview 5+ window/taskbar icon
+    if ICON.exists() and _icon_is_valid(ICON):
+        start_kwargs["icon"] = str(ICON)
     try:
         webview.start(**start_kwargs)  # blocks until the window is closed
     except TypeError:
