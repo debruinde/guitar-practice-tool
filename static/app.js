@@ -16,6 +16,8 @@ const timeEl = document.getElementById("time");
 const seekEl = document.getElementById("seek");
 const speedEl = document.getElementById("speed");
 const speedVal = document.getElementById("speed-val");
+const volumeEl = document.getElementById("volume");
+const volumeVal = document.getElementById("volume-val");
 const mixerEl = document.getElementById("mixer");
 const statusPill = document.getElementById("status-pill");
 const statusPillText = document.getElementById("status-pill-text");
@@ -28,33 +30,34 @@ const ctx = new (window.AudioContext || window.webkitAudioContext)();
 const masterGain = ctx.createGain();
 masterGain.connect(ctx.destination);
 
-// Pitch-preserving time-stretch: at speeds other than 1x the stems play at
-// playbackRate=S (which also lowers/raises pitch); this worklet shifts pitch back
-// by 1/S so the result is "tempo changed, pitch preserved". Bypassed at 1x so
-// normal speed stays pristine.
-let phaseVocoder = null;
-let vocoderReady = false;
-let routedThroughVocoder = false;
+// Speed/tempo: we don't change playbackRate (that shifts pitch). Instead each stem
+// is time-stretched OFFLINE to the chosen tempo with a WSOLA worker, cached, and
+// played back at rate 1 — clean, pitch-preserved, click-free. 1x = original buffer.
 let currentSpeed = 1;
 
-(async () => {
-  try {
-    await ctx.audioWorklet.addModule("/phase-vocoder.js");
-    phaseVocoder = new AudioWorkletNode(ctx, "phase-vocoder-processor");
-    phaseVocoder.connect(ctx.destination);
-    vocoderReady = true;
-  } catch (e) {
-    console.warn("Time-stretch worklet unavailable; speed control will affect pitch.", e);
-  }
-})();
+// Offline-stretch one stem's buffer to `tempo`, returning a new AudioBuffer.
+function stretchBuffer(buffer, tempo) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker("/stretch-worker.js", { type: "module" });
+    const left = buffer.getChannelData(0).slice();
+    const right = (buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : buffer.getChannelData(0)).slice();
+    worker.onmessage = (e) => {
+      worker.terminate();
+      if (e.data.error) return reject(new Error(e.data.error));
+      const { left: L, right: R } = e.data;
+      const out = ctx.createBuffer(2, L.length, buffer.sampleRate);
+      out.copyToChannel(L, 0);
+      out.copyToChannel(R, 1);
+      resolve(out);
+    };
+    worker.onerror = (err) => { worker.terminate(); reject(err); };
+    worker.postMessage({ id: 0, left, right, tempo }, [left.buffer, right.buffer]);
+  });
+}
 
-// Route masterGain -> [vocoder] -> destination depending on speed.
-function routeMaster() {
-  const useVocoder = currentSpeed !== 1 && vocoderReady;
-  if (useVocoder === routedThroughVocoder) return;
-  try { masterGain.disconnect(); } catch (_) {}
-  masterGain.connect(useVocoder ? phaseVocoder : ctx.destination);
-  routedThroughVocoder = useVocoder;
+// The AudioBuffer to play for a stem at the current speed (cached per speed).
+function variantFor(s, speed) {
+  return speed === 1 ? s.buffer : (s.variants && s.variants.get(speed)) || s.buffer;
 }
 
 let stems = [];        // {name, buffer, gain, source, muted, solo, volume, el}
@@ -191,7 +194,7 @@ async function loadStems(meta) {
       const audio = await ctx.decodeAudioData(buf);
       const gain = ctx.createGain();
       gain.connect(masterGain);
-      return { name, buffer: audio, gain, source: null, muted: false, solo: false, volume: 1 };
+      return { name, buffer: audio, gain, source: null, muted: false, solo: false, volume: 1, variants: new Map() };
     })
   );
   stems = loaded;
@@ -292,37 +295,73 @@ seekEl.addEventListener("input", () => {
   seekTo(t);
 });
 
-speedEl.addEventListener("input", () => setSpeed(parseFloat(speedEl.value)));
+const pct = (x) => Math.round(x * 100) + "%";
 
-// Change tempo without changing pitch (see the phase-vocoder routing above).
-function setSpeed(S) {
+// Dragging updates the label live; the actual (offline) stretch applies on release.
+speedEl.addEventListener("input", () => { speedVal.textContent = pct(parseFloat(speedEl.value)); });
+speedEl.addEventListener("change", () => applySpeed(parseFloat(speedEl.value)));
+
+let preparing = false;
+let pendingSpeed = null;
+
+async function applySpeed(S) {
   S = Math.max(0.5, Math.min(1, S));
-  speedVal.textContent = Math.round(S * 100) + "%";
+  if (preparing) { pendingSpeed = S; return; }
   if (S === currentSpeed) return;
 
-  // Re-anchor so the playhead stays continuous across the rate change.
-  if (isPlaying) { offset = playhead(); startedAt = ctx.currentTime; }
-  currentSpeed = S;
-
-  if (phaseVocoder) phaseVocoder.parameters.get("pitchFactor").value = 1 / S;
-  if (isPlaying) for (const s of stems) if (s.source) s.source.playbackRate.value = S;
-  if (hasVideo) videoEl.playbackRate = S;
-  routeMaster();
+  if (S !== 1 && stems.some((s) => !s.variants.has(S))) {
+    preparing = true;
+    speedEl.disabled = true;
+    setStatus(`Preparing ${pct(S)} speed…`, "loading");
+    try {
+      await Promise.all(stems.map(async (s) => {
+        if (!s.variants.has(S)) {
+          s.variants.set(S, await stretchBuffer(s.buffer, S));
+          // Cap cached variants per stem to bound memory.
+          if (s.variants.size > 3) s.variants.delete(s.variants.keys().next().value);
+        }
+      }));
+    } catch (err) {
+      setStatus("Could not prepare slowed audio: " + (err.message || err), "error");
+      preparing = false; speedEl.disabled = false; return;
+    }
+    statusEl.hidden = true;
+    preparing = false;
+    speedEl.disabled = false;
+    if (pendingSpeed !== null) { const p = pendingSpeed; pendingSpeed = null; return applySpeed(p); }
+  }
+  switchToSpeed(S);
 }
+
+// Swap to the prepared buffers at the same song position (a brief gap, like a seek).
+function switchToSpeed(S) {
+  const songPos = Math.min(playhead(), duration);
+  const wasPlaying = isPlaying;
+  if (isPlaying) { stopSources(); isPlaying = false; }
+  currentSpeed = S;
+  offset = songPos;
+  if (hasVideo) { videoEl.playbackRate = S; videoEl.currentTime = songPos; }
+  if (wasPlaying) play(); else updateTransportUI();
+}
+
+// Master volume — overall stem level (e.g. to balance against an external amp/HX Stomp).
+volumeEl.addEventListener("input", () => {
+  const v = parseFloat(volumeEl.value);
+  masterGain.gain.value = v;
+  volumeVal.textContent = pct(v);
+});
 
 async function play() {
   if (!stems.length) return;
   if (ctx.state === "suspended") await ctx.resume();
   if (offset >= duration) offset = 0;
 
-  routeMaster();
   const when = ctx.currentTime + 0.06; // small lookahead so all stems start together
   for (const s of stems) {
     const src = ctx.createBufferSource();
-    src.buffer = s.buffer;
-    src.playbackRate.value = currentSpeed;
+    src.buffer = variantFor(s, currentSpeed);   // already time-stretched for the speed
     src.connect(s.gain);
-    src.start(when, offset);
+    src.start(when, offset / currentSpeed);      // map song time -> stretched-buffer time
     s.source = src;
   }
   startedAt = when;
