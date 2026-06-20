@@ -10,9 +10,12 @@ const statusEl = document.getElementById("status");
 const playerPanel = document.getElementById("player-panel");
 const videoWrap = document.getElementById("video-wrap");
 const videoEl = document.getElementById("video");
+const fsBtn = document.getElementById("fs-btn");
 const playBtn = document.getElementById("play-btn");
 const timeEl = document.getElementById("time");
 const seekEl = document.getElementById("seek");
+const speedEl = document.getElementById("speed");
+const speedVal = document.getElementById("speed-val");
 const mixerEl = document.getElementById("mixer");
 const statusPill = document.getElementById("status-pill");
 const statusPillText = document.getElementById("status-pill-text");
@@ -24,6 +27,35 @@ const clearAllBtn = document.getElementById("clear-all-btn");
 const ctx = new (window.AudioContext || window.webkitAudioContext)();
 const masterGain = ctx.createGain();
 masterGain.connect(ctx.destination);
+
+// Pitch-preserving time-stretch: at speeds other than 1x the stems play at
+// playbackRate=S (which also lowers/raises pitch); this worklet shifts pitch back
+// by 1/S so the result is "tempo changed, pitch preserved". Bypassed at 1x so
+// normal speed stays pristine.
+let phaseVocoder = null;
+let vocoderReady = false;
+let routedThroughVocoder = false;
+let currentSpeed = 1;
+
+(async () => {
+  try {
+    await ctx.audioWorklet.addModule("/phase-vocoder.js");
+    phaseVocoder = new AudioWorkletNode(ctx, "phase-vocoder-processor");
+    phaseVocoder.connect(ctx.destination);
+    vocoderReady = true;
+  } catch (e) {
+    console.warn("Time-stretch worklet unavailable; speed control will affect pitch.", e);
+  }
+})();
+
+// Route masterGain -> [vocoder] -> destination depending on speed.
+function routeMaster() {
+  const useVocoder = currentSpeed !== 1 && vocoderReady;
+  if (useVocoder === routedThroughVocoder) return;
+  try { masterGain.disconnect(); } catch (_) {}
+  masterGain.connect(useVocoder ? phaseVocoder : ctx.destination);
+  routedThroughVocoder = useVocoder;
+}
 
 let stems = [];        // {name, buffer, gain, source, muted, solo, volume, el}
 let duration = 0;      // seconds
@@ -53,7 +85,8 @@ function fmt(t) {
 }
 
 function playhead() {
-  return isPlaying ? offset + (ctx.currentTime - startedAt) : offset;
+  // At speed S the buffer advances S seconds of song per wall-clock second.
+  return isPlaying ? offset + (ctx.currentTime - startedAt) * currentSpeed : offset;
 }
 
 const anySolo = () => stems.some((s) => s.solo);
@@ -212,11 +245,36 @@ function setupVideo(hash) {
     videoEl.src = "/media/" + hash;
     videoEl.muted = true;
     videoWrap.hidden = false;
+    fsBtn.hidden = false;
   } else {
     videoEl.removeAttribute("src");
     videoWrap.hidden = true;
+    fsBtn.hidden = true;
   }
 }
+
+// Fullscreen the video. Stems keep playing (audio is the Web Audio engine, not the
+// muted video element). Uses a CSS "theater" fill (reliable inside the desktop
+// window) plus the native Fullscreen API (true full-monitor in a browser). Esc or
+// the button exits.
+let theater = false;
+function setTheater(on) {
+  theater = on;
+  videoEl.classList.toggle("video-theater", on);
+  fsBtn.textContent = on ? "🗗" : "⛶";
+  fsBtn.title = on ? "Exit fullscreen" : "Fullscreen video";
+  if (on) {
+    if (videoEl.requestFullscreen) videoEl.requestFullscreen().catch(() => {});
+    else if (videoEl.webkitRequestFullscreen) videoEl.webkitRequestFullscreen();
+  } else if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+}
+fsBtn.addEventListener("click", () => setTheater(!theater));
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && theater) setTheater(false);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && theater) setTheater(false); });
 
 // ---------- Transport ----------
 playBtn.addEventListener("click", () => (isPlaying ? pause() : play()));
@@ -226,15 +284,35 @@ seekEl.addEventListener("input", () => {
   seekTo(t);
 });
 
+speedEl.addEventListener("input", () => setSpeed(parseFloat(speedEl.value)));
+
+// Change tempo without changing pitch (see the phase-vocoder routing above).
+function setSpeed(S) {
+  S = Math.max(0.5, Math.min(1, S));
+  speedVal.textContent = Math.round(S * 100) + "%";
+  if (S === currentSpeed) return;
+
+  // Re-anchor so the playhead stays continuous across the rate change.
+  if (isPlaying) { offset = playhead(); startedAt = ctx.currentTime; }
+  currentSpeed = S;
+
+  if (phaseVocoder) phaseVocoder.parameters.get("pitchFactor").value = 1 / S;
+  if (isPlaying) for (const s of stems) if (s.source) s.source.playbackRate.value = S;
+  if (hasVideo) videoEl.playbackRate = S;
+  routeMaster();
+}
+
 async function play() {
   if (!stems.length) return;
   if (ctx.state === "suspended") await ctx.resume();
   if (offset >= duration) offset = 0;
 
+  routeMaster();
   const when = ctx.currentTime + 0.06; // small lookahead so all stems start together
   for (const s of stems) {
     const src = ctx.createBufferSource();
     src.buffer = s.buffer;
+    src.playbackRate.value = currentSpeed;
     src.connect(s.gain);
     src.start(when, offset);
     s.source = src;
@@ -243,7 +321,7 @@ async function play() {
   isPlaying = true;
 
   if (hasVideo) {
-    try { videoEl.currentTime = offset; await videoEl.play(); } catch (_) {}
+    try { videoEl.currentTime = offset; videoEl.playbackRate = currentSpeed; await videoEl.play(); } catch (_) {}
   }
   updateTransportUI();
   tick();

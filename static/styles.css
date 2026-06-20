@@ -120,10 +120,19 @@ main {
 /* ---------- Player ---------- */
 #video-wrap { margin-bottom: 18px; }
 #video { width: 100%; border-radius: 11px; background: #000; max-height: 380px; }
+#video.video-theater {
+  position: fixed; inset: 0; width: 100vw; height: 100vh;
+  max-height: none; border-radius: 0; z-index: 1000; background: #000; object-fit: contain;
+}
 
 .transport { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
 .time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 96px; }
 .seek { flex: 1; accent-color: var(--accent); }
+
+.speed-row { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.speed-label { color: var(--muted); font-size: 0.9rem; min-width: 46px; }
+.speed { flex: 1; accent-color: var(--accent-2); }
+.speed-val { color: var(--text); font-size: 0.9rem; min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
 
 .mixer { display: flex; flex-direction: column; gap: 10px; }
 .stem {

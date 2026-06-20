@@ -47,6 +47,13 @@
         <button id="play-btn" class="btn btn-play" disabled>▶ Play</button>
         <span id="time" class="time">0:00 / 0:00</span>
         <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" disabled />
+        <button id="fs-btn" class="btn" title="Fullscreen video" hidden>⛶</button>
+      </div>
+
+      <div class="speed-row">
+        <span class="speed-label">Speed</span>
+        <input id="speed" class="speed" type="range" min="0.5" max="1" step="0.01" value="1" />
+        <span id="speed-val" class="speed-val">100%</span>
       </div>
 
       <div id="mixer" class="mixer"></div>
