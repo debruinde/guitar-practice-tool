@@ -18,10 +18,14 @@ _ID_RE = re.compile(
 )
 _BARE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
-# Prefer <=1080p H.264 mp4 + m4a audio so the browser can play it directly.
+# Prefer <=1080p H.264 + AAC (most compatible), then fall back to any best video+audio
+# (VP9/Opus etc. — WebView2/Chromium plays those too). The final `bv*+ba/b*` always
+# matches, since modern YouTube often has no single muxed ("best") format.
 _FORMAT = (
-    "bestvideo[height<=1080][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]"
-    "/best[height<=1080][ext=mp4]/best[ext=mp4]/best"
+    "bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]"
+    "/bv*[height<=1080]+ba"
+    "/b*[height<=1080]"
+    "/bv*+ba/b*"
 )
 
 
@@ -36,14 +40,27 @@ def extract_id(url: str) -> str:
     return m.group(1)
 
 
+def _cookiefile_ready() -> bool:
+    """True if the cookie file exists and looks like a non-empty Netscape cookies.txt."""
+    p = config.YT_COOKIE_FILE
+    try:
+        if not p.exists() or p.stat().st_size == 0:
+            return False
+        head = p.read_text(encoding="utf-8", errors="replace")
+        return "\t" in head or head.lstrip().startswith(("# Netscape", "# HTTP Cookie"))
+    except Exception:
+        return False
+
+
 def _friendly_error(exc: Exception) -> str:
     msg = str(exc).lower()
-    if "sign in to confirm you" in msg or "not a bot" in msg or "could not copy chrome cookie" in msg:
-        if config.YT_COOKIE_FILE.exists():
-            return ("YouTube rejected the saved cookies — they may have expired. Re-export your "
-                    "youtube.com cookies to youtube_cookies.txt (see README).")
-        return ("YouTube needs a signed-in session for this video. Export your youtube.com cookies "
-                f"to '{config.YT_COOKIE_FILE.name}' in the app folder, then try again (see README).")
+    if ("sign in to confirm you" in msg or "not a bot" in msg
+            or "could not copy chrome cookie" in msg or "does not look like a netscape" in msg):
+        if not _cookiefile_ready():
+            return ("YouTube needs a signed-in session. Your youtube_cookies.txt is empty or invalid - "
+                    "export your youtube.com cookies into it in Netscape format (see README).")
+        return ("YouTube rejected the saved cookies — they may have expired. Re-export your "
+                "youtube.com cookies to youtube_cookies.txt (see README).")
     if "private" in msg:
         return "This video is private."
     if "age" in msg and "confirm" in msg or "sign in to confirm your age" in msg:
@@ -67,6 +84,7 @@ def download(url: str) -> dict:
 
     import yt_dlp
 
+    config.ensure_jsruntime_on_path()  # Deno must be findable for YouTube's JS challenge
     opts = {
         "format": _FORMAT,
         "merge_output_format": "mp4",
@@ -78,7 +96,7 @@ def download(url: str) -> dict:
         "nocheckcertificate": True,
     }
     # Authenticate with YouTube if cookies are available (handles the bot check).
-    if config.YT_COOKIE_FILE.exists():
+    if _cookiefile_ready():
         opts["cookiefile"] = str(config.YT_COOKIE_FILE)
     elif config.YT_COOKIES_BROWSER:
         opts["cookiesfrombrowser"] = (config.YT_COOKIES_BROWSER,)

@@ -49,20 +49,23 @@ the video plays muted alongside, so you watch with the chosen parts removed. Res
 > YouTube note: downloading is for **personal practice only**. Some videos (private, age-restricted,
 > region-locked) can't be downloaded and will show a friendly error.
 
-### YouTube "sign in to confirm you're not a bot"
-YouTube increasingly requires a signed-in session to download. If you hit that error, give the app
-your YouTube cookies (one-time; works while Chrome stays open):
+### Making YouTube downloads work
+Downloading from YouTube needs three things (all installed by `setup.ps1` except the cookies):
 
-1. In Chrome, install a cookies exporter such as **"Get cookies.txt LOCALLY"** (open-source).
-2. Go to **youtube.com** (signed in), click the extension, and **Export** in the *Netscape*
-   `cookies.txt` format.
-3. Save the file as **`youtube_cookies.txt`** in the app folder
-   (`...\Guitar Practice Tool\youtube_cookies.txt`).
+1. **yt-dlp nightly** — YouTube changes often; the nightly channel keeps up. `setup.ps1` installs it;
+   to update later: `.\.venv\Scripts\python.exe -m pip install -U --pre "yt-dlp[default]"`.
+2. **Deno** (a JS runtime) — yt-dlp uses it to solve YouTube's player challenge; without it you get
+   *"No video formats found."* `setup.ps1` installs it (`winget install DenoLand.Deno`).
+3. **Your YouTube cookies** — YouTube requires a signed-in session ("confirm you're not a bot").
+   Provide them as a file (works while Chrome stays open):
+   - In Chrome, install **"Get cookies.txt LOCALLY"** (open-source).
+   - Go to **youtube.com** (signed in), click the extension → **Export** → *Netscape* format.
+   - Save it as **`youtube_cookies.txt`** in the app folder. **The file must contain the exported
+     cookies** — an empty file won't work (the app will tell you if it's empty/invalid).
 
-The app auto-detects it and uses it for downloads. The file is gitignored (it contains your login —
-keep it private). Cookies expire eventually; if downloads start failing again, just re-export.
-Alternatively, set `YT_COOKIES_BROWSER` in [backend/config.py](backend/config.py) to read cookies from
-a **closed** browser instead.
+The cookie file is gitignored (it's your login — keep it private). Cookies expire eventually; if
+downloads start failing again, just re-export. (Alternatively set `YT_COOKIES_BROWSER` in
+[backend/config.py](backend/config.py) to read from a **closed** browser.)
 
 ## Chrome extension (in-page on YouTube)
 Separate + remove stems directly on the YouTube watch page — no separate tab.

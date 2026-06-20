@@ -55,7 +55,6 @@ def find_ffmpeg() -> str:
     on_path = shutil.which("ffmpeg")
     if on_path:
         return on_path
-    import os
 
     base = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
     if base.is_dir():
@@ -64,6 +63,28 @@ def find_ffmpeg() -> str:
     raise RuntimeError(
         "ffmpeg not found. Install it with: winget install --id Gyan.FFmpeg"
     )
+
+
+def find_deno() -> str | None:
+    """Locate the Deno JS runtime (yt-dlp needs it to solve YouTube's JS challenge)."""
+    on_path = shutil.which("deno")
+    if on_path:
+        return on_path
+    base = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
+    if base.is_dir():
+        for exe in base.glob("DenoLand.Deno*/**/deno.exe"):
+            return str(exe)
+    p = Path(os.environ.get("USERPROFILE", "")) / ".deno" / "bin" / "deno.exe"
+    return str(p) if p.exists() else None
+
+
+def ensure_jsruntime_on_path() -> None:
+    """Make sure Deno is on PATH so yt-dlp can find it (handles un-refreshed PATH)."""
+    deno = find_deno()
+    if deno:
+        d = str(Path(deno).parent)
+        if d not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
 
 
 def ensure_dirs() -> None:
