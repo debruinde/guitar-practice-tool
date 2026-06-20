@@ -133,7 +133,9 @@ def separate(input_path: Path, file_hash: str, original_name: str, has_video: bo
 
     model = _get_model()
     with torch.no_grad():
-        sources = apply_model(model, wav_n[None], device=config.DEVICE, progress=False)[0]
+        sources = apply_model(
+            model, wav_n[None], device=config.DEVICE, shifts=config.SHIFTS, progress=False
+        )[0]
     sources = sources * std + mean  # [n_sources, channels, samples]
     sources = sources.cpu().numpy()
 

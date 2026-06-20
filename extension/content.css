@@ -40,16 +40,15 @@
 #sp-panel.sp-collapsed .sp-body,
 #sp-panel.sp-collapsed .sp-modal { display: none; }
 
-/* Confirm-on-close modal. */
-.sp-modal { margin-top: 10px; border-top: 1px solid #313643; padding-top: 12px; }
-.sp-modal-text { font-size: 13px; margin-bottom: 10px; }
-.sp-modal-btns { display: flex; gap: 8px; justify-content: flex-end; }
-.sp-mbtn {
+/* Footer: auto-delete note + Save WAVs button. */
+.sp-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.sp-foot-note { color: #6b7280; font-size: 10.5px; line-height: 1.3; flex: 1; }
+.sp-save {
   border: 1px solid #313643; background: #262a33; color: #e7e9ee;
-  border-radius: 7px; padding: 7px 14px; cursor: pointer; font-size: 12px; font-weight: 600;
+  border-radius: 7px; padding: 7px 12px; cursor: pointer; font-size: 12px; font-weight: 600; white-space: nowrap;
 }
-.sp-mbtn:hover { border-color: #4a5160; }
-.sp-mbtn.danger { background: #ff6b6b; color: #2a0b0b; border-color: #ff6b6b; }
+.sp-save:hover { border-color: #4a5160; }
+.sp-save.on { background: #38d39f; color: #042a20; border-color: #38d39f; }
 
 .sp-status { color: #9aa1ad; font-size: 12px; margin-bottom: 10px; min-height: 16px; }
 .sp-spin {

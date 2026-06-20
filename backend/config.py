@@ -17,6 +17,10 @@ STATIC = ROOT / "static"
 MODEL = "htdemucs_6s"
 DEVICE = "cuda"  # we hard-fail at startup if CUDA isn't available (see gpu.py)
 
+# Test-time augmentation: averages predictions over N random shifts for cleaner
+# separation (fewer artifacts), at ~N x the compute. Fast on the RTX 5080.
+SHIFTS = 2
+
 # Stems produced by htdemucs_6s, in a sensible mixer order.
 STEM_ORDER = ["vocals", "guitar", "piano", "bass", "drums", "other"]
 

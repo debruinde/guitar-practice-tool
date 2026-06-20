@@ -9,10 +9,13 @@ from __future__ import annotations
 import threading
 import time
 import urllib.request
+from pathlib import Path
 
 HOST = "127.0.0.1"
 PORT = 8000
 URL = f"http://{HOST}:{PORT}"
+ROOT = Path(__file__).resolve().parent
+ICON = ROOT / "assets" / "icon.png"
 
 
 def _server_alive() -> bool:
@@ -63,8 +66,25 @@ def main() -> None:
                 server.should_exit = True
             return
 
-    webview.create_window("Stem Practice", URL, width=1180, height=820, min_size=(900, 640))
-    webview.start()  # blocks until the window is closed
+    # Give Windows a stable app identity so the taskbar shows our icon, not pythonw's.
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("StemPractice.App")
+    except Exception:
+        pass
+
+    webview.create_window(
+        "Stem Practice", URL,
+        width=1180, height=820, min_size=(900, 640),
+        background_color="#101218",  # no white flash while the page loads
+    )
+    start_kwargs = {}
+    if ICON.exists():
+        start_kwargs["icon"] = str(ICON)  # pywebview 5+ window/taskbar icon
+    try:
+        webview.start(**start_kwargs)  # blocks until the window is closed
+    except TypeError:
+        webview.start()  # older pywebview without icon= support
 
     # Window closed -> stop the backend we started.
     if server is not None:

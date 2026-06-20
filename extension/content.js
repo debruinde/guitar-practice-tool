@@ -2,12 +2,16 @@
 /*
  * Stem Practice — in-page YouTube content script.
  *
- * Pre-processed playback: asks the local backend to download + separate the
- * current video, then mutes YouTube's own audio and plays the chosen stems
- * synced to the page's <video> (the video is the master clock).
+ * Pre-processed playback: the local backend downloads + separates the current
+ * video; we mute YouTube's own audio and play the chosen stems synced to the
+ * page's <video> (the video is the master clock).
  *
- * Stems play through <audio> elements (not AudioBufferSourceNodes) so changing
- * speed PRESERVES PITCH (browser time-stretch) instead of warping the audio.
+ * Stems play through <audio> elements (pitch-preserved on speed change). Sync is
+ * a SOFT phase-lock — we nudge each stem's playbackRate to converge on the video
+ * time instead of hard-seeking, which avoids the clicks/stutter that seeking causes.
+ *
+ * Storage is ephemeral: stems are auto-deleted when you close the panel or when
+ * YouTube loads a new video — unless you click "Save WAVs".
  */
 
 const BACKEND = "http://127.0.0.1:8000";
@@ -15,9 +19,10 @@ const BACKEND = "http://127.0.0.1:8000";
 // ---------- engine state ----------
 let stems = [];            // {name, el(<audio>), muted, solo, volume}
 let engaged = false;
+let saved = false;         // user chose to keep this video's stems
 let videoEl = null;
 let videoHash = null;
-let prevMutedState = null; // YouTube player's mute state before we took over
+let prevMutedState = null;
 let playing = false;
 let driftTimer = null;
 let adActive = false;
@@ -36,6 +41,7 @@ function isAdShowing() {
   const p = moviePlayer();
   return !!(p && p.classList.contains("ad-showing"));
 }
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // ---------- YouTube audio mute (robust via player API) ----------
 function muteYouTube() {
@@ -64,7 +70,7 @@ function injectButton() {
   btn.className = "ytp-button sp-btn";
   btn.title = "Remove stems (Stem Practice)";
   btn.textContent = "🎸 Remove Stems";
-  btn.addEventListener("click", () => (engaged ? attemptClose() : engage()));
+  btn.addEventListener("click", () => (engaged ? close() : engage()));
   controls.insertBefore(btn, controls.firstChild);
 }
 
@@ -91,25 +97,20 @@ function panel() {
         <button class="sp-rate" data-rate="0.25">0.25×</button>
       </div>
       <div class="sp-mixer" id="sp-mixer"></div>
-    </div>
-    <div class="sp-modal" id="sp-modal" hidden>
-      <div class="sp-modal-text">Delete the separated stems for this video?</div>
-      <div class="sp-modal-btns">
-        <button class="sp-mbtn" id="sp-keepfiles">Keep</button>
-        <button class="sp-mbtn danger" id="sp-delfiles">Delete</button>
+      <div class="sp-foot">
+        <span class="sp-foot-note">Stems auto-delete on close / next video.</span>
+        <button class="sp-save" id="sp-save">💾 Save WAVs</button>
       </div>
     </div>`;
   document.body.appendChild(el);
 
-  $("#sp-close", el).addEventListener("click", attemptClose);
+  $("#sp-close", el).addEventListener("click", close);
   $("#sp-min", el).addEventListener("click", toggleCollapse);
-  $("#sp-keepfiles", el).addEventListener("click", () => closeWith(false));
-  $("#sp-delfiles", el).addEventListener("click", () => closeWith(true));
+  $("#sp-save", el).addEventListener("click", toggleSave);
   el.querySelectorAll(".sp-rate").forEach((b) =>
     b.addEventListener("click", () => setSpeed(parseFloat(b.dataset.rate)))
   );
 
-  // Restore collapsed preference.
   try {
     chrome.storage.sync.get({ spCollapsed: false }).then((v) => {
       if (v.spCollapsed) el.classList.add("sp-collapsed");
@@ -122,7 +123,6 @@ function setStatus(msg, spinner) {
   $("#sp-status", panel()).innerHTML = (spinner ? '<span class="sp-spin"></span>' : "") + msg;
 }
 function showPanel(show) { panel().style.display = show ? "block" : "none"; }
-function showModal(show) { $("#sp-modal", panel()).hidden = !show; }
 
 function toggleCollapse() {
   const el = panel();
@@ -134,6 +134,18 @@ function updateMinLabel() {
   const collapsed = panel().classList.contains("sp-collapsed");
   const b = $("#sp-min", panel());
   if (b) { b.textContent = collapsed ? "▢" : "–"; b.title = collapsed ? "Expand" : "Minimize"; }
+}
+
+function toggleSave() {
+  saved = !saved;
+  const b = $("#sp-save", panel());
+  b.textContent = saved ? "✓ Saved" : "💾 Save WAVs";
+  b.classList.toggle("on", saved);
+}
+function resetSaveButton() {
+  saved = false;
+  const b = $("#sp-save");
+  if (b) { b.textContent = "💾 Save WAVs"; b.classList.remove("on"); }
 }
 
 function buildMixer() {
@@ -161,7 +173,7 @@ function markSpeed(rate) {
 }
 
 // ===================================================================
-// Gains (mute / solo / volume) — applied to each <audio>.volume
+// Gains (mute / solo / volume)
 // ===================================================================
 const anySolo = () => stems.some((s) => s.solo);
 function effGain(s) {
@@ -173,7 +185,7 @@ function applyGains() {
 }
 
 // ===================================================================
-// Engage / close
+// Engage / close (auto-delete unless saved)
 // ===================================================================
 async function engage() {
   const id = videoId();
@@ -182,7 +194,7 @@ async function engage() {
   if (!videoEl) return;
 
   showPanel(true);
-  showModal(false);
+  resetSaveButton();
   $("#sp-btn").textContent = "🎸 Separating…";
   setStatus("Downloading + separating on GPU…", true);
 
@@ -196,7 +208,8 @@ async function engage() {
       el.webkitPreservesPitch = true;
       return { name, el, muted: false, solo: false, volume: 1 };
     });
-    await Promise.all(stems.map((s) => waitCanPlay(s.el)));
+    setStatus("Buffering stems…", true);
+    await Promise.all(stems.map((s) => waitBuffered(s.el)));
 
     videoHash = id;
     engaged = true;
@@ -207,7 +220,6 @@ async function engage() {
     setStatus("Active — YouTube muted, stems playing.");
 
     takeOverAudio();
-    try { chrome.runtime.sendMessage({ type: "engaged", hash: id }); } catch (_) {}
   } catch (err) {
     setStatus("Error: " + (err && err.message ? err.message : err));
     $("#sp-btn").textContent = "🎸 Remove Stems";
@@ -215,42 +227,43 @@ async function engage() {
   }
 }
 
-// Closing the tool asks whether to delete the stems (unless nothing is loaded).
-function attemptClose() {
-  if (!engaged || !videoHash) { teardownAudio(); showPanel(false); return; }
-  if (panel().classList.contains("sp-collapsed")) panel().classList.remove("sp-collapsed"), updateMinLabel();
-  showModal(true);
-}
-function closeWith(deleteFiles) {
+// Close the tool: stop audio and auto-delete the stems unless the user saved them.
+function close() {
   const h = videoHash;
+  const wasSaved = saved;
   teardownAudio();
-  showModal(false);
   showPanel(false);
-  try { chrome.runtime.sendMessage({ type: "disengaged", hash: h }); } catch (_) {}
   videoHash = null;
-  if (h && deleteFiles) discard(h);
+  if (h && !wasSaved) discard(h);
 }
 
-// Release audio + restore YouTube, WITHOUT deciding about files.
+// Release audio + restore YouTube, without touching files.
 function teardownAudio() {
   engaged = false;
   stopStems();
   detachVideoEvents();
   if (driftTimer) { clearInterval(driftTimer); driftTimer = null; }
   unmuteYouTube();
-  // Fully release the WAV files so the OS frees the handles (lets the server delete them).
   for (const s of stems) { try { s.el.pause(); s.el.removeAttribute("src"); s.el.load(); } catch (_) {} }
   stems = [];
   const btn = $("#sp-btn");
   if (btn) btn.textContent = "🎸 Remove Stems";
 }
 
-function waitCanPlay(el) {
+function waitBuffered(el) {
   return new Promise((resolve) => {
-    if (el.readyState >= 3) return resolve();
-    const done = () => { el.removeEventListener("canplay", done); el.removeEventListener("error", done); resolve(); };
-    el.addEventListener("canplay", done);
-    el.addEventListener("error", done);
+    if (el.readyState >= 4) return resolve();  // HAVE_ENOUGH_DATA
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      el.removeEventListener("canplaythrough", finish);
+      el.removeEventListener("error", finish);
+      resolve();
+    };
+    el.addEventListener("canplaythrough", finish);
+    el.addEventListener("error", finish);
+    setTimeout(finish, 8000);  // don't hang if it never reaches full buffer
   });
 }
 
@@ -278,7 +291,7 @@ async function errText(res) {
 }
 
 // ===================================================================
-// Audio slaved to the page <video> (the master clock)
+// Audio slaved to the page <video> (soft phase-lock, click-free)
 // ===================================================================
 function takeOverAudio() {
   muteYouTube();
@@ -351,22 +364,37 @@ function driftCheck() {
   if (videoEl && !videoEl.muted) videoEl.muted = true;
 
   if (!playing || videoEl.paused) return;
+
+  // Soft phase-lock: nudge playbackRate toward the video clock; only hard-seek on
+  // a large gap (real seek / long stall). Nudging is inaudible (pitch preserved),
+  // whereas a currentTime seek would click.
+  const base = videoEl.playbackRate || 1;
   for (const s of stems) {
-    if (Math.abs(s.el.currentTime - videoEl.currentTime) > 0.06) {
+    const err = videoEl.currentTime - s.el.currentTime;  // >0 means stem is behind
+    if (Math.abs(err) > 0.35) {
       s.el.currentTime = videoEl.currentTime;
+      s.el.playbackRate = base;
+    } else {
+      s.el.playbackRate = base + clamp(err * 0.5, -0.05, 0.05);
     }
   }
 }
 
 // ===================================================================
-// Lifecycle: inject, SPA navigation
+// Lifecycle: inject, SPA navigation (auto-delete unless saved)
 // ===================================================================
 setInterval(injectButton, 1000);
 injectButton();
 
 document.addEventListener("yt-navigate-finish", () => {
-  // Leaving the video: stop audio but DON'T auto-delete (user decides via the
-  // close popup, or later from the app's Stored files list).
-  if (engaged) { teardownAudio(); showModal(false); showPanel(false); videoHash = null; }
+  if (engaged) {
+    const h = videoHash;
+    const wasSaved = saved;
+    teardownAudio();
+    showPanel(false);
+    videoHash = null;
+    if (h && !wasSaved) discard(h);  // next video autoloaded -> delete previous stems
+  }
+  resetSaveButton();
   setTimeout(injectButton, 500);
 });

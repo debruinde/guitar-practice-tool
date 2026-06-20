@@ -317,16 +317,30 @@ function teardown() {
 }
 
 // ---------- Backend status pill ----------
+// The backend runs for the whole life of the app window; while the window is
+// minimized WebView2 pauses our timers/fetches, so a single miss doesn't mean
+// it died. Only show "offline" after two consecutive failures, and re-check
+// immediately when the window regains focus.
+let healthFails = 0;
 async function pollHealth() {
   try {
     const r = await fetch("/healthz", { cache: "no-store" });
-    if (r.ok) { statusPill.className = "status-pill ok"; statusPillText.textContent = "Backend running"; return; }
+    if (r.ok) {
+      healthFails = 0;
+      statusPill.className = "status-pill ok";
+      statusPillText.textContent = "Backend running";
+      return;
+    }
   } catch (_) {}
-  statusPill.className = "status-pill bad";
-  statusPillText.textContent = "Backend offline";
+  if (++healthFails >= 2) {
+    statusPill.className = "status-pill bad";
+    statusPillText.textContent = "Backend offline";
+  }
 }
 pollHealth();
 setInterval(pollHealth, 5000);
+window.addEventListener("focus", pollHealth);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollHealth(); });
 
 // ---------- Storage card ----------
 async function refreshStorage() {
