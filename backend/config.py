@@ -1,6 +1,7 @@
 """Central configuration: paths, model, device, allowed inputs."""
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -20,6 +21,11 @@ DEVICE = "cuda"  # we hard-fail at startup if CUDA isn't available (see gpu.py)
 # Test-time augmentation: averages predictions over N random shifts for cleaner
 # separation (fewer artifacts), at ~N x the compute. Fast on the RTX 5080.
 SHIFTS = 2
+
+# Cap CPU usage so separation never pegs the whole machine. The heavy work is on
+# the GPU; PyTorch otherwise grabs every core for the surrounding CPU ops. We leave
+# most cores free for the system (about a quarter of them, min 2).
+CPU_THREADS = max(2, (os.cpu_count() or 4) // 4)
 
 # Stems produced by htdemucs_6s, in a sensible mixer order.
 STEM_ORDER = ["vocals", "guitar", "piano", "bass", "drums", "other"]

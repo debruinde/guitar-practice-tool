@@ -100,6 +100,7 @@ def _decode(input_path: Path) -> torch.Tensor:
     ffmpeg = config.find_ffmpeg()
     cmd = [
         ffmpeg, "-nostdin", "-loglevel", "error",
+        "-threads", str(config.CPU_THREADS),
         "-i", str(input_path),
         "-ac", str(config.CHANNELS), "-ar", str(config.SAMPLE_RATE),
         "-f", "f32le", "-acodec", "pcm_f32le", "-",

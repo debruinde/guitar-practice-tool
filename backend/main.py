@@ -22,7 +22,15 @@ class YouTubeRequest(BaseModel):
 async def lifespan(app: FastAPI):
     config.ensure_dirs()
     verify_cuda()  # fail loudly if the GPU isn't usable
+    import torch
+    torch.set_num_threads(config.CPU_THREADS)  # don't peg every CPU core
+    print(f"[cpu] torch threads capped at {config.CPU_THREADS} (of {os_cpu_count()} cores)")
     yield
+
+
+def os_cpu_count() -> int:
+    import os
+    return os.cpu_count() or 0
 
 
 app = FastAPI(title="Stem Separation Practice App", lifespan=lifespan)
