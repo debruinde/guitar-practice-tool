@@ -39,16 +39,23 @@
     <!-- PLAYER -->
     <section class="card" id="player-panel" hidden>
       <h2 class="card-title" id="player-title">Mixer</h2>
-      <div id="video-wrap" hidden>
-        <video id="video" muted playsinline></video>
+
+      <div id="stage">
+        <div id="video-wrap" hidden>
+          <video id="video" muted playsinline></video>
+        </div>
+
+        <div class="transport">
+          <button id="play-btn" class="btn btn-play" disabled>▶ Play</button>
+          <span id="time" class="time">0:00 / 0:00</span>
+          <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" disabled />
+          <button id="fs-btn" class="btn" title="Fullscreen video (f)" hidden>⛶</button>
+        </div>
       </div>
 
-      <div class="transport">
-        <button id="play-btn" class="btn btn-play" disabled>▶ Play</button>
-        <span id="time" class="time">0:00 / 0:00</span>
-        <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" disabled />
-        <button id="fs-btn" class="btn" title="Fullscreen video" hidden>⛶</button>
-      </div>
+      <p class="muted small kbd-hint">
+        Shortcuts: <b>Space</b> play/pause · <b>←/→</b> skip 5s · <b>↑/↓</b> volume · <b>F</b> fullscreen
+      </p>
 
       <div class="speed-row">
         <span class="speed-label">Speed</span>

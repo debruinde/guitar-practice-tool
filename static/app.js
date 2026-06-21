@@ -10,6 +10,7 @@ const statusEl = document.getElementById("status");
 const playerPanel = document.getElementById("player-panel");
 const videoWrap = document.getElementById("video-wrap");
 const videoEl = document.getElementById("video");
+const stageEl = document.getElementById("stage");
 const fsBtn = document.getElementById("fs-btn");
 const playBtn = document.getElementById("play-btn");
 const timeEl = document.getElementById("time");
@@ -264,19 +265,21 @@ function setupVideo(hash) {
   }
 }
 
-// Fullscreen the video. Stems keep playing (audio is the Web Audio engine, not the
-// muted video element). Uses a CSS "theater" fill (reliable inside the desktop
-// window) plus the native Fullscreen API (true full-monitor in a browser). Esc or
-// the button exits.
+// Fullscreen the "stage" (video + transport together), so the seek bar stays usable
+// while fullscreen — you can scrub to any point, just like YouTube. Stems keep playing
+// (audio is the Web Audio engine, not the muted video element). Uses a CSS "theater"
+// fill (reliable inside the desktop window) plus the native Fullscreen API (true
+// full-monitor in a browser). Esc, F, or the button exits.
 let theater = false;
 function setTheater(on) {
+  if (!hasVideo) return;  // only meaningful when there's a video
   theater = on;
-  videoEl.classList.toggle("video-theater", on);
+  stageEl.classList.toggle("stage-theater", on);
   fsBtn.textContent = on ? "🗗" : "⛶";
-  fsBtn.title = on ? "Exit fullscreen" : "Fullscreen video";
+  fsBtn.title = on ? "Exit fullscreen (f)" : "Fullscreen video (f)";
   if (on) {
-    if (videoEl.requestFullscreen) videoEl.requestFullscreen().catch(() => {});
-    else if (videoEl.webkitRequestFullscreen) videoEl.webkitRequestFullscreen();
+    if (stageEl.requestFullscreen) stageEl.requestFullscreen().catch(() => {});
+    else if (stageEl.webkitRequestFullscreen) stageEl.webkitRequestFullscreen();
   } else if (document.fullscreenElement) {
     document.exitFullscreen().catch(() => {});
   }
@@ -285,7 +288,31 @@ fsBtn.addEventListener("click", () => setTheater(!theater));
 document.addEventListener("fullscreenchange", () => {
   if (!document.fullscreenElement && theater) setTheater(false);
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && theater) setTheater(false); });
+
+// Keyboard shortcuts (ignored while typing in the URL box).
+document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  if (t && ((t.tagName === "INPUT" && t.type === "text") || t.tagName === "TEXTAREA")) return;
+
+  if (e.key === "Escape" && theater) { setTheater(false); return; }
+  if (playerPanel.hidden || !stems.length) return;
+
+  switch (e.key) {
+    case " ":          // play / pause
+      e.preventDefault(); isPlaying ? pause() : play(); break;
+    case "ArrowLeft":  // skip back 5s
+      e.preventDefault(); seekTo(playhead() - 5); break;
+    case "ArrowRight": // skip ahead 5s
+      e.preventDefault(); seekTo(playhead() + 5); break;
+    case "ArrowUp":    // overall volume up
+      e.preventDefault(); nudgeVolume(0.05); break;
+    case "ArrowDown":  // overall volume down
+      e.preventDefault(); nudgeVolume(-0.05); break;
+    case "f": case "F": // toggle fullscreen
+      if (hasVideo) { e.preventDefault(); setTheater(!theater); }
+      break;
+  }
+});
 
 // ---------- Transport ----------
 playBtn.addEventListener("click", () => (isPlaying ? pause() : play()));
@@ -294,6 +321,13 @@ seekEl.addEventListener("input", () => {
   const t = (parseFloat(seekEl.value) / 1000) * duration;
   seekTo(t);
 });
+
+// Track an active pointer-drag on the seek bar so the playhead loop doesn't fight it,
+// while still letting keyboard seeks (arrows) move the thumb.
+let seekDragging = false;
+seekEl.addEventListener("pointerdown", () => { seekDragging = true; });
+seekEl.addEventListener("pointerup", () => { seekDragging = false; });
+seekEl.addEventListener("pointercancel", () => { seekDragging = false; });
 
 const pct = (x) => Math.round(x * 100) + "%";
 
@@ -345,11 +379,15 @@ function switchToSpeed(S) {
 }
 
 // Master volume — overall stem level (e.g. to balance against an external amp/HX Stomp).
-volumeEl.addEventListener("input", () => {
-  const v = parseFloat(volumeEl.value);
+// Shared by the slider and the up/down arrow shortcuts.
+function setMasterVolume(v) {
+  v = Math.max(0, Math.min(1.5, v));
   masterGain.gain.value = v;
+  volumeEl.value = v;
   volumeVal.textContent = pct(v);
-});
+}
+function nudgeVolume(d) { setMasterVolume(parseFloat(volumeEl.value) + d); }
+volumeEl.addEventListener("input", () => setMasterVolume(parseFloat(volumeEl.value)));
 
 async function play() {
   if (!stems.length) return;
@@ -421,7 +459,7 @@ function tick() {
 function updateTransportUI() {
   const t = Math.min(playhead(), duration);
   timeEl.textContent = fmt(t) + " / " + fmt(duration);
-  if (document.activeElement !== seekEl) {
+  if (!seekDragging) {
     seekEl.value = duration ? Math.round((t / duration) * 1000) : 0;
   }
   playBtn.textContent = isPlaying ? "⏸ Pause" : "▶ Play";
