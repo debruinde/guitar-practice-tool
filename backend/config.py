@@ -49,6 +49,11 @@ CHANNELS = 2
 YT_COOKIE_FILE = ROOT / "youtube_cookies.txt"
 YT_COOKIES_BROWSER: str | None = None  # e.g. "edge", "firefox", "chrome"
 
+# Local LLM (Ollama). The "Ask llama" chat proxies through the backend to this
+# loopback server. OLLAMA_MODEL=None auto-picks the first installed model.
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+OLLAMA_MODEL: str | None = os.environ.get("OLLAMA_MODEL") or None
+
 
 def find_ffmpeg() -> str:
     """Locate ffmpeg.exe. Prefer PATH; fall back to the winget Gyan.FFmpeg install."""

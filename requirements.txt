@@ -7,5 +7,6 @@ uvicorn[standard]
 python-multipart
 demucs
 soundfile
+librosa
 yt-dlp
 pywebview

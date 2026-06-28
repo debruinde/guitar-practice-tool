@@ -25,6 +25,22 @@ const statusPillText = document.getElementById("status-pill-text");
 const storageList = document.getElementById("storage-list");
 const storageTotal = document.getElementById("storage-total");
 const clearAllBtn = document.getElementById("clear-all-btn");
+// Overlay (key / chords / pentatonic)
+const overlayEl = document.getElementById("overlay");
+const ovKey = document.getElementById("ov-key");
+const ovChords = document.getElementById("ov-chords");
+const ovScale = document.getElementById("ov-scale");
+const scaleBtn = document.getElementById("scale-btn");
+// Chord-diagram panel
+const chordsCard = document.getElementById("chords-card");
+const chordsGrid = document.getElementById("chords-grid");
+const chordsKey = document.getElementById("chords-key");
+// Ask llama
+const chatLog = document.getElementById("chat-log");
+const chatInput = document.getElementById("chat-input");
+const chatSend = document.getElementById("chat-send");
+const chatChips = document.getElementById("chat-chips");
+const llmStatus = document.getElementById("llm-status");
 
 // ---------- Audio engine state ----------
 const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -69,6 +85,13 @@ let offset = 0;        // playhead position (s) corresponding to startedAt
 let hasVideo = false;
 let rafId = null;
 let currentHash = null;  // source loaded into the player (for ephemeral cleanup)
+
+// ---------- Analysis (key / chords / scale) ----------
+let analysis = null;     // {key, chords:[{start,end,label,root,quality}], ...}
+let keyInfo = null;      // {rootPc, pcs, major} parsed from analysis.key
+let transpose = 0;       // semitone shift for display (capo / match-a-chart)
+let scaleOn = false;     // pentatonic overlay toggle
+let lastChordIdx = -2;   // last-rendered chord segment (avoid rebuilding every frame)
 
 // ---------- Helpers ----------
 function setStatus(msg, kind) {
@@ -172,6 +195,7 @@ async function separateAndLoad(info) {
   const sep = await fetch("/api/separate/" + info.hash, { method: "POST" });
   if (!sep.ok) throw new Error(await errText(sep));
   await loadStems(await sep.json());
+  await loadAnalysis(info.hash);
   statusEl.hidden = true;
   refreshStorage();
 }
@@ -300,6 +324,8 @@ document.addEventListener("keydown", (e) => {
   switch (e.key) {
     case " ":          // play / pause
       e.preventDefault(); isPlaying ? pause() : play(); break;
+    case "0":          // restart to the beginning (keeps playing if it was)
+      e.preventDefault(); seekTo(0); break;
     case "ArrowLeft":  // skip back 5s
       e.preventDefault(); seekTo(playhead() - 5); break;
     case "ArrowRight": // skip ahead 5s
@@ -308,6 +334,9 @@ document.addEventListener("keydown", (e) => {
       e.preventDefault(); nudgeVolume(0.05); break;
     case "ArrowDown":  // overall volume down
       e.preventDefault(); nudgeVolume(-0.05); break;
+    case "s": case "S": // toggle pentatonic scale overlay
+      if (analysis) { e.preventDefault(); toggleScale(); }
+      break;
     case "f": case "F": // toggle fullscreen
       if (hasVideo) { e.preventDefault(); setTheater(!theater); }
       break;
@@ -463,6 +492,7 @@ function updateTransportUI() {
     seekEl.value = duration ? Math.round((t / duration) * 1000) : 0;
   }
   playBtn.textContent = isPlaying ? "⏸ Pause" : "▶ Play";
+  updateOverlay(t);
 }
 
 function teardown() {
@@ -477,7 +507,293 @@ function teardown() {
   playerPanel.hidden = true;
   playBtn.disabled = true;
   seekEl.disabled = true;
+  clearAnalysis();
 }
+
+// ---------- Analysis: key, chords, pentatonic overlay ----------
+let chatContext = null;     // {key, chords:[...]} sent to llama
+let chatHistory = [];       // [{role, content}] conversation so far
+let chatBusy = false;
+
+async function loadAnalysis(hash) {
+  clearAnalysis();
+  setStatus("Analyzing key & chords…", "loading");
+  try {
+    const r = await fetch("/api/analyze/" + hash, { method: "POST" });
+    if (!r.ok) throw new Error(await errText(r));
+    analysis = await r.json();
+  } catch (err) {
+    analysis = null;  // non-fatal — the player still works without analysis
+    console.warn("Analysis failed:", err);
+    return;
+  }
+  renderAnalysis();
+}
+
+function renderAnalysis() {
+  if (!analysis || !analysis.chords || !analysis.chords.length) { clearAnalysis(); return; }
+  keyInfo = Fretboard.pentatonicForKey(analysis.key);  // {rootPc, pcs, major} or null
+  transpose = 0;
+  overlayEl.classList.toggle("inflow", !hasVideo);  // float over video, else sit in flow
+  overlayEl.hidden = false;
+  scaleBtn.hidden = false;
+  renderKeyAndScale();
+  renderChordsPanel();
+  updateChatContext();
+  buildChips();
+  lastChordIdx = -2;
+  updateOverlay(playhead());
+}
+
+// Display label for a detected chord, transposed + spelled for the current key.
+function displayLabel(ch) {
+  if (ch.label === "N.C." || ch.root < 0 || !keyInfo) return ch.label;
+  return Fretboard.transposeLabel(ch.root, ch.quality, transpose, keyInfo.rootPc, keyInfo.major);
+}
+
+// Distinct chord labels in the song (transposed), in order of first appearance.
+function currentChordLabels() {
+  if (!analysis) return [];
+  const seen = new Set(), out = [];
+  for (const ch of analysis.chords) {
+    if (ch.label === "N.C.") continue;
+    const l = displayLabel(ch);
+    if (!seen.has(l)) { seen.add(l); out.push(l); }
+  }
+  return out;
+}
+
+// Key readout (+ transpose stepper) and the pentatonic neck, for the current transpose.
+function renderKeyAndScale() {
+  const keyLabel = keyInfo ? Fretboard.transposeKey(keyInfo.rootPc, keyInfo.major, transpose) : (analysis.key || "—");
+  const tag = transpose ? ` (${transpose > 0 ? "+" : ""}${transpose})` : "";
+  ovKey.innerHTML =
+    `<span class="ov-key-label">Key: ${escapeHtml(keyLabel)}${tag}</span>` +
+    `<button class="ov-key-btn" id="tr-down" title="Transpose down (capo)">−</button>` +
+    `<button class="ov-key-btn" id="tr-up" title="Transpose up">+</button>`;
+  ovKey.querySelector("#tr-down").onclick = () => setTranspose(transpose - 1);
+  ovKey.querySelector("#tr-up").onclick = () => setTranspose(transpose + 1);
+  if (keyInfo) {
+    const pcs = new Set([...keyInfo.pcs].map((p) => ((p + transpose) % 12 + 12) % 12));
+    const root = ((keyInfo.rootPc + transpose) % 12 + 12) % 12;
+    ovScale.innerHTML = Fretboard.renderScaleNeck(root, pcs);
+  } else {
+    ovScale.innerHTML = "";
+  }
+  setScale(scaleOn);
+}
+
+// The "Chords in this song" diagram panel (transposed, from the real DB).
+function renderChordsPanel() {
+  const keyLabel = keyInfo ? Fretboard.transposeKey(keyInfo.rootPc, keyInfo.major, transpose) : (analysis.key || "—");
+  const tag = transpose ? ` (${transpose > 0 ? "+" : ""}${transpose})` : "";
+  chordsKey.textContent = `Key: ${keyLabel}${tag} · ${analysis.tempo || "?"} BPM`;
+  chordsGrid.innerHTML = "";
+  for (const label of currentChordLabels()) {
+    const shape = Fretboard.chordShape(label);
+    if (shape) {
+      const wrap = document.createElement("div");
+      wrap.innerHTML = Fretboard.renderChordDiagram(shape);
+      chordsGrid.appendChild(wrap.firstChild);
+    } else {
+      const span = document.createElement("span");
+      span.className = "chords-empty";
+      span.textContent = label;
+      chordsGrid.appendChild(span);
+    }
+  }
+  chordsCard.hidden = false;
+}
+
+function setTranspose(n) {
+  transpose = Math.max(-11, Math.min(11, n));
+  lastChordIdx = -2;
+  renderKeyAndScale();
+  renderChordsPanel();
+  updateChatContext();
+  buildChips();
+  updateOverlay(playhead());
+}
+
+// Render the "current chord + next 3" strip; only rebuilds when the chord changes.
+function updateOverlay(t) {
+  if (!analysis || !analysis.chords || !analysis.chords.length) return;
+  const chords = analysis.chords;
+  let idx = chords.findIndex((c) => t >= c.start && t < c.end);
+  if (idx === -1) idx = t < chords[0].start ? 0 : chords.length - 1;
+  if (idx === lastChordIdx) return;
+  lastChordIdx = idx;
+
+  const parts = [chordPill(displayLabel(chords[idx]), "Now", true)];
+  for (let k = 1; k <= 3 && idx + k < chords.length; k++) {
+    parts.push(chordPill(displayLabel(chords[idx + k]), k === 1 ? "Next" : "", false));
+  }
+  ovChords.innerHTML = parts.join("");
+}
+
+function chordPill(label, when, current) {
+  const tag = when ? `<span class="ov-when">${when}</span>` : "";
+  return `<div class="ov-chord${current ? " current" : ""}">${tag}${escapeHtml(label)}</div>`;
+}
+
+function setScale(on) {
+  scaleOn = on && !!analysis;
+  ovScale.hidden = !scaleOn;
+  scaleBtn.classList.toggle("active", scaleOn);
+}
+function toggleScale() { setScale(!scaleOn); }
+scaleBtn.addEventListener("click", () => { if (analysis) toggleScale(); });
+
+function clearAnalysis() {
+  analysis = null;
+  keyInfo = null;
+  transpose = 0;
+  lastChordIdx = -2;
+  overlayEl.hidden = true;
+  overlayEl.classList.remove("inflow");
+  ovChords.innerHTML = "";
+  ovKey.textContent = "";
+  ovScale.innerHTML = "";
+  setScale(false);
+  scaleBtn.hidden = true;
+  chordsCard.hidden = true;
+  chordsGrid.innerHTML = "";
+  chatContext = null;
+  buildChips();
+}
+
+// ---------- Ask llama ----------
+function updateChatContext() {
+  chatContext = analysis
+    ? { key: keyInfo ? Fretboard.transposeKey(keyInfo.rootPc, keyInfo.major, transpose) : analysis.key,
+        chords: currentChordLabels() }
+    : null;
+}
+
+function buildChips() {
+  chatChips.innerHTML = "";
+  const chips = [];
+  if (chatContext && chatContext.key) chips.push({ text: "What scale should I solo with?", ask: true });
+  for (const c of currentChordLabels().slice(0, 6)) chips.push({ text: c + " voicings", chord: c });
+  for (const c of chips) {
+    const chip = document.createElement("button");
+    chip.className = "chat-chip";
+    chip.textContent = c.text;
+    chip.addEventListener("click", () => {
+      if (c.chord) showVoicings(c.chord);           // instant, from the DB
+      else { chatInput.value = c.text; sendChat(); } // theory question -> llama
+    });
+    chatChips.appendChild(chip);
+  }
+}
+
+// Show every verified voicing for a chord directly (no model call).
+function showVoicings(label) {
+  const voicings = Fretboard.chordVoicings(label);
+  const shapes = voicings.length ? voicings
+    : (Fretboard.chordShape(label) ? [Fretboard.chordShape(label)] : []);
+  const b = addBubble("assistant", "");
+  b.innerHTML = "";
+  const head = document.createElement("div");
+  head.textContent = shapes.length
+    ? `${label} — ${shapes.length} voicing${shapes.length > 1 ? "s" : ""} (low → high):`
+    : `No diagram found for ${label}.`;
+  b.appendChild(head);
+  if (shapes.length) b.appendChild(shapeRow(shapes.slice(0, 8)));
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+function shapeRow(shapes) {
+  const row = document.createElement("div");
+  row.className = "bubble-shapes";
+  for (const s of shapes) {
+    const wrap = document.createElement("div");
+    wrap.innerHTML = Fretboard.renderChordDiagram(s);
+    row.appendChild(wrap.firstChild);
+  }
+  return row;
+}
+
+async function checkLlm() {
+  try {
+    const r = await fetch("/api/llm/health", { cache: "no-store" });
+    const d = await r.json();
+    if (d.ok && d.models && d.models.length) {
+      llmStatus.className = "small ok";
+      llmStatus.textContent = "llama ready · " + d.models[0];
+    } else {
+      llmStatus.className = "small bad";
+      llmStatus.textContent = d.error || "Ollama not reachable";
+    }
+  } catch (_) {
+    llmStatus.className = "small bad";
+    llmStatus.textContent = "Ollama not reachable";
+  }
+}
+
+function addBubble(role, html, cls) {
+  const b = document.createElement("div");
+  b.className = "bubble " + role + (cls ? " " + cls : "");
+  b.innerHTML = html;
+  chatLog.appendChild(b);
+  chatLog.scrollTop = chatLog.scrollHeight;
+  return b;
+}
+
+async function sendChat() {
+  const prompt = chatInput.value.trim();
+  if (!prompt || chatBusy) return;
+  chatBusy = true;
+  chatSend.disabled = true;
+  chatInput.value = "";
+  addBubble("user", escapeHtml(prompt));
+  const thinking = addBubble("assistant", '<span class="spinner"></span>Thinking…');
+  try {
+    const r = await fetch("/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, history: chatHistory, context: chatContext }),
+    });
+    if (!r.ok) throw new Error(await errText(r));
+    const { answer } = await r.json();
+    renderAssistant(thinking, answer || "(no response)");
+    chatHistory.push({ role: "user", content: prompt });
+    chatHistory.push({ role: "assistant", content: answer || "" });
+    if (chatHistory.length > 16) chatHistory = chatHistory.slice(-16);
+  } catch (err) {
+    thinking.className = "bubble assistant error";
+    thinking.textContent = "Error: " + (err && err.message ? err.message : err);
+  } finally {
+    chatBusy = false;
+    chatSend.disabled = false;
+  }
+}
+
+// Assistant reply = llama's prose + ACCURATE diagrams (from the DB) for any chord it
+// names. llama never supplies fret numbers anymore, so its shapes can't be wrong.
+function renderAssistant(bubble, text) {
+  bubble.className = "bubble assistant";
+  bubble.innerHTML = "";
+  const txt = document.createElement("div");
+  txt.textContent = (text || "").trim() || "(no response)";
+  bubble.appendChild(txt);
+
+  const known = new Set(currentChordLabels());
+  const shapes = [];
+  for (const tok of Fretboard.parseChordTokens(text, known).slice(0, 8)) {
+    const s = Fretboard.chordShape(tok);
+    if (s) shapes.push(s);
+  }
+  if (shapes.length) bubble.appendChild(shapeRow(shapes));
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+chatSend.addEventListener("click", sendChat);
+chatInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+});
+checkLlm();
+buildChips();
 
 // ---------- Backend status pill ----------
 // The backend runs for the whole life of the app window; while the window is

@@ -45,16 +45,24 @@
           <video id="video" muted playsinline></video>
         </div>
 
+        <!-- Key / chord / scale overlay (floats over the video, follows into fullscreen) -->
+        <div id="overlay" class="overlay" hidden>
+          <div class="ov-key" id="ov-key"></div>
+          <div class="ov-chords" id="ov-chords"></div>
+          <div class="ov-scale" id="ov-scale" hidden></div>
+        </div>
+
         <div class="transport">
           <button id="play-btn" class="btn btn-play" disabled>▶ Play</button>
           <span id="time" class="time">0:00 / 0:00</span>
           <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" disabled />
+          <button id="scale-btn" class="btn" title="Toggle pentatonic scale (s)" hidden>🎸 Scale</button>
           <button id="fs-btn" class="btn" title="Fullscreen video (f)" hidden>⛶</button>
         </div>
       </div>
 
       <p class="muted small kbd-hint">
-        Shortcuts: <b>Space</b> play/pause · <b>←/→</b> skip 5s · <b>↑/↓</b> volume · <b>F</b> fullscreen
+        Shortcuts: <b>Space</b> play/pause · <b>0</b> restart · <b>←/→</b> skip 5s · <b>↑/↓</b> volume · <b>S</b> scale · <b>F</b> fullscreen
       </p>
 
       <div class="speed-row">
@@ -70,6 +78,34 @@
       </div>
 
       <div id="mixer" class="mixer"></div>
+    </section>
+
+    <!-- CHORDS -->
+    <section class="card" id="chords-card" hidden>
+      <div class="card-head">
+        <h2 class="card-title">Chords in this song</h2>
+        <span class="muted small" id="chords-key"></span>
+      </div>
+      <div id="chords-grid" class="chords-grid"></div>
+    </section>
+
+    <!-- ASK LLAMA -->
+    <section class="card" id="ask-card">
+      <div class="card-head">
+        <h2 class="card-title">Ask llama</h2>
+        <span class="muted small" id="llm-status">Checking…</span>
+      </div>
+      <p class="muted small">
+        Ask about chords, scales, or theory — e.g. “give me 3 voicings of the IV chord”.
+        The detected key + chords are sent along as context.
+      </p>
+      <div id="chat-chips" class="chat-chips"></div>
+      <div id="chat-log" class="chat-log"></div>
+      <div class="chat-input-row">
+        <textarea id="chat-input" class="chat-input" rows="2"
+          placeholder="Ask a question…  (Enter to send · Shift+Enter for a new line)"></textarea>
+        <button id="chat-send" class="btn btn-primary">Send</button>
+      </div>
     </section>
 
     <!-- STORAGE -->
@@ -88,6 +124,8 @@
     </section>
   </main>
 
+  <script src="/chords-db.js"></script>
+  <script src="/fretboard.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

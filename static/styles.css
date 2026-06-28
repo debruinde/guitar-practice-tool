@@ -118,6 +118,7 @@ main {
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- Player ---------- */
+#stage { position: relative; }
 #video-wrap { margin-bottom: 18px; text-align: center; }
 #video {
   width: 100%; border-radius: 11px; background: #000;
@@ -198,3 +199,94 @@ main {
   border-radius: 7px; padding: 5px 10px; cursor: pointer; font-size: 0.8rem;
 }
 .storage-item .si-del:hover { border-color: var(--danger); }
+
+/* ---------- Key / chord / scale overlay ---------- */
+.btn.active { background: var(--accent-2); border-color: var(--accent-2); color: #042a20; }
+
+.overlay {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 5;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 10px 12px 16px; pointer-events: none;
+  background: linear-gradient(180deg, rgba(8, 10, 14, 0.78), rgba(8, 10, 14, 0));
+}
+/* Audio-only inputs have no video to float over: drop the overlay into flow. */
+.overlay.inflow {
+  position: static; background: var(--card-2); border: 1px solid var(--border);
+  border-radius: 11px; margin-bottom: 18px;
+}
+.ov-key {
+  align-self: flex-start; display: flex; align-items: center; gap: 6px;
+  font-weight: 750; font-size: 0.95rem; color: var(--text);
+  background: rgba(8, 10, 14, 0.55); border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px; padding: 4px 6px 4px 10px;
+}
+.ov-key-btn {
+  pointer-events: auto; cursor: pointer; width: 22px; height: 22px; line-height: 1;
+  border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08); color: var(--text); font-size: 1rem; font-weight: 700;
+}
+.ov-key-btn:hover { background: var(--accent); color: #06121f; border-color: var(--accent); }
+.overlay.inflow .ov-key { background: transparent; border-color: var(--border); }
+.ov-chords { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.ov-chord {
+  font-weight: 700; font-size: 0.95rem; color: var(--text);
+  background: rgba(8, 10, 14, 0.55); border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px; padding: 5px 11px; line-height: 1; opacity: 0.82;
+}
+.ov-chord.current {
+  background: var(--accent); color: #06121f; border-color: var(--accent);
+  font-size: 1.15rem; padding: 7px 14px; opacity: 1;
+}
+.ov-chord .ov-when { display: block; font-size: 0.6rem; font-weight: 600; opacity: 0.7; text-transform: uppercase; letter-spacing: 0.4px; }
+.ov-scale {
+  pointer-events: auto; max-width: 100%; overflow-x: auto; margin-top: 4px;
+  background: rgba(8, 10, 14, 0.82); border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 10px; padding: 8px 10px;
+}
+.scale-neck { width: 640px; max-width: 78vw; height: auto; display: block; }
+.overlay.inflow .ov-scale { background: var(--card); }
+
+/* Fretboard (scale neck) SVG */
+.fb-line { stroke: #6b7280; }
+.fb-note { fill: var(--accent); }
+.fb-root { fill: var(--accent-2); }
+.fb-rootlabel { fill: #042a20; font-size: 9px; font-weight: 700; font-family: system-ui, sans-serif; }
+.fb-strlabel { fill: var(--muted); font-size: 10px; font-family: system-ui, sans-serif; }
+.fb-fretnum { fill: var(--muted-2); font-size: 9px; font-family: system-ui, sans-serif; }
+
+/* ---------- Chord diagrams ---------- */
+.chords-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.chord-diagram {
+  width: 88px; height: auto; background: var(--card-2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 6px;
+}
+.cd-line { stroke: #6b7280; }
+.cd-dot { fill: var(--accent); }
+.cd-open { fill: none; stroke: var(--muted); stroke-width: 1.4; }
+.cd-x { fill: var(--muted); font-size: 9px; font-family: system-ui, sans-serif; }
+.cd-name { fill: var(--text); font-size: 11px; font-weight: 700; font-family: system-ui, sans-serif; }
+.cd-fr { fill: var(--muted); font-size: 8px; font-family: system-ui, sans-serif; }
+.chords-empty { color: var(--muted-2); font-size: 0.9rem; }
+
+/* ---------- Ask llama ---------- */
+#llm-status.ok { color: var(--accent-2); }
+#llm-status.bad { color: var(--danger); }
+.chat-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.chat-chip {
+  background: var(--card-2); border: 1px solid var(--border); color: var(--muted);
+  border-radius: 999px; padding: 5px 11px; font-size: 0.8rem; cursor: pointer;
+}
+.chat-chip:hover { border-color: var(--accent); color: var(--text); }
+.chat-log { display: flex; flex-direction: column; gap: 12px; max-height: 460px; overflow-y: auto; padding: 4px; }
+.chat-log:empty { display: none; }
+.bubble { max-width: 92%; border-radius: 12px; padding: 10px 13px; font-size: 0.92rem; line-height: 1.5; white-space: pre-wrap; word-wrap: break-word; }
+.bubble.user { align-self: flex-end; background: var(--accent); color: #06121f; font-weight: 500; }
+.bubble.assistant { align-self: flex-start; background: var(--card-2); border: 1px solid var(--border); color: var(--text); }
+.bubble.assistant.error { border-color: var(--danger); color: var(--danger); }
+.bubble .bubble-shapes { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.chat-input-row { display: flex; gap: 10px; margin-top: 14px; align-items: flex-end; }
+.chat-input {
+  flex: 1; background: var(--bg-2); border: 1px solid var(--border); color: var(--text);
+  border-radius: 9px; padding: 10px 12px; font-size: 0.92rem; font-family: inherit; resize: vertical;
+}
+.chat-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79, 156, 255, 0.15); }
