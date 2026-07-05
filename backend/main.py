@@ -10,18 +10,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analysis, config, llm, separation, youtube
+from . import analysis, config, separation, youtube
 from .gpu import verify_cuda
 
 
 class YouTubeRequest(BaseModel):
     url: str
-
-
-class AskRequest(BaseModel):
-    prompt: str
-    history: list[dict] = []
-    context: dict | None = None
 
 
 @asynccontextmanager
@@ -144,24 +138,6 @@ async def analyze(file_hash: str):
         raise HTTPException(500, str(e))
 
 
-@app.get("/api/llm/health")
-async def llm_health():
-    """Whether the local Ollama server is reachable, and its installed models."""
-    try:
-        return {"ok": True, "models": llm.list_models()}
-    except RuntimeError as e:
-        return {"ok": False, "error": str(e), "models": []}
-
-
-@app.post("/api/ask")
-async def ask(req: AskRequest):
-    prompt = (req.prompt or "").strip()
-    if not prompt:
-        raise HTTPException(400, "Empty prompt.")
-    try:
-        return {"answer": llm.ask(prompt, req.history, req.context)}
-    except RuntimeError as e:
-        raise HTTPException(502, str(e))
 
 
 @app.get("/stems/{file_hash}/{stem}.wav")

@@ -35,12 +35,6 @@ const scaleBtn = document.getElementById("scale-btn");
 const chordsCard = document.getElementById("chords-card");
 const chordsGrid = document.getElementById("chords-grid");
 const chordsKey = document.getElementById("chords-key");
-// Ask llama
-const chatLog = document.getElementById("chat-log");
-const chatInput = document.getElementById("chat-input");
-const chatSend = document.getElementById("chat-send");
-const chatChips = document.getElementById("chat-chips");
-const llmStatus = document.getElementById("llm-status");
 
 // ---------- Audio engine state ----------
 const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -92,6 +86,7 @@ let keyInfo = null;      // {rootPc, pcs, major} parsed from analysis.key
 let transpose = 0;       // semitone shift for display (capo / match-a-chart)
 let scaleOn = false;     // pentatonic overlay toggle
 let lastChordIdx = -2;   // last-rendered chord segment (avoid rebuilding every frame)
+let selectedVoicing = null; // {chord, index} for the chord diagram dropdown
 
 // ---------- Helpers ----------
 function setStatus(msg, kind) {
@@ -511,10 +506,6 @@ function teardown() {
 }
 
 // ---------- Analysis: key, chords, pentatonic overlay ----------
-let chatContext = null;     // {key, chords:[...]} sent to llama
-let chatHistory = [];       // [{role, content}] conversation so far
-let chatBusy = false;
-
 async function loadAnalysis(hash) {
   clearAnalysis();
   setStatus("Analyzing key & chords…", "loading");
@@ -539,8 +530,6 @@ function renderAnalysis() {
   scaleBtn.hidden = false;
   renderKeyAndScale();
   renderChordsPanel();
-  updateChatContext();
-  buildChips();
   lastChordIdx = -2;
   updateOverlay(playhead());
 }
@@ -592,9 +581,41 @@ function renderChordsPanel() {
   for (const label of currentChordLabels()) {
     const shape = Fretboard.chordShape(label);
     if (shape) {
-      const wrap = document.createElement("div");
-      wrap.innerHTML = Fretboard.renderChordDiagram(shape);
-      chordsGrid.appendChild(wrap.firstChild);
+      const card = document.createElement("div");
+      card.className = "chord-card";
+
+      // Main diagram
+      const diagramWrap = document.createElement("div");
+      diagramWrap.className = "chord-diagram-wrap";
+      diagramWrap.innerHTML = Fretboard.renderChordDiagram(shape);
+      card.appendChild(diagramWrap);
+
+      // Inversions button & dropdown
+      const voicings = Fretboard.chordVoicings(label);
+      if (voicings.length > 1) {
+        const dropdownContainer = document.createElement("div");
+        dropdownContainer.className = "chord-dropdown";
+
+        const btn = document.createElement("button");
+        btn.className = "btn btn-small";
+        btn.textContent = `↕ ${voicings.length} inversions`;
+
+        const voicingsPanel = document.createElement("div");
+        voicingsPanel.className = "chord-voicings-panel";
+        voicingsPanel.hidden = true;
+        voicingsPanel.appendChild(renderShapeRow(voicings));
+
+        btn.addEventListener("click", () => {
+          voicingsPanel.hidden = !voicingsPanel.hidden;
+          btn.classList.toggle("active", !voicingsPanel.hidden);
+        });
+
+        dropdownContainer.appendChild(btn);
+        dropdownContainer.appendChild(voicingsPanel);
+        card.appendChild(dropdownContainer);
+      }
+
+      chordsGrid.appendChild(card);
     } else {
       const span = document.createElement("span");
       span.className = "chords-empty";
@@ -610,8 +631,6 @@ function setTranspose(n) {
   lastChordIdx = -2;
   renderKeyAndScale();
   renderChordsPanel();
-  updateChatContext();
-  buildChips();
   updateOverlay(playhead());
 }
 
@@ -658,54 +677,12 @@ function clearAnalysis() {
   scaleBtn.hidden = true;
   chordsCard.hidden = true;
   chordsGrid.innerHTML = "";
-  chatContext = null;
-  buildChips();
 }
 
-// ---------- Ask llama ----------
-function updateChatContext() {
-  chatContext = analysis
-    ? { key: keyInfo ? Fretboard.transposeKey(keyInfo.rootPc, keyInfo.major, transpose) : analysis.key,
-        chords: currentChordLabels() }
-    : null;
-}
-
-function buildChips() {
-  chatChips.innerHTML = "";
-  const chips = [];
-  if (chatContext && chatContext.key) chips.push({ text: "What scale should I solo with?", ask: true });
-  for (const c of currentChordLabels().slice(0, 6)) chips.push({ text: c + " voicings", chord: c });
-  for (const c of chips) {
-    const chip = document.createElement("button");
-    chip.className = "chat-chip";
-    chip.textContent = c.text;
-    chip.addEventListener("click", () => {
-      if (c.chord) showVoicings(c.chord);           // instant, from the DB
-      else { chatInput.value = c.text; sendChat(); } // theory question -> llama
-    });
-    chatChips.appendChild(chip);
-  }
-}
-
-// Show every verified voicing for a chord directly (no model call).
-function showVoicings(label) {
-  const voicings = Fretboard.chordVoicings(label);
-  const shapes = voicings.length ? voicings
-    : (Fretboard.chordShape(label) ? [Fretboard.chordShape(label)] : []);
-  const b = addBubble("assistant", "");
-  b.innerHTML = "";
-  const head = document.createElement("div");
-  head.textContent = shapes.length
-    ? `${label} — ${shapes.length} voicing${shapes.length > 1 ? "s" : ""} (low → high):`
-    : `No diagram found for ${label}.`;
-  b.appendChild(head);
-  if (shapes.length) b.appendChild(shapeRow(shapes.slice(0, 8)));
-  chatLog.scrollTop = chatLog.scrollHeight;
-}
-
-function shapeRow(shapes) {
+// Helper to render a row of chord diagrams
+function renderShapeRow(shapes) {
   const row = document.createElement("div");
-  row.className = "bubble-shapes";
+  row.className = "chord-shapes-row";
   for (const s of shapes) {
     const wrap = document.createElement("div");
     wrap.innerHTML = Fretboard.renderChordDiagram(s);
@@ -713,87 +690,6 @@ function shapeRow(shapes) {
   }
   return row;
 }
-
-async function checkLlm() {
-  try {
-    const r = await fetch("/api/llm/health", { cache: "no-store" });
-    const d = await r.json();
-    if (d.ok && d.models && d.models.length) {
-      llmStatus.className = "small ok";
-      llmStatus.textContent = "llama ready · " + d.models[0];
-    } else {
-      llmStatus.className = "small bad";
-      llmStatus.textContent = d.error || "Ollama not reachable";
-    }
-  } catch (_) {
-    llmStatus.className = "small bad";
-    llmStatus.textContent = "Ollama not reachable";
-  }
-}
-
-function addBubble(role, html, cls) {
-  const b = document.createElement("div");
-  b.className = "bubble " + role + (cls ? " " + cls : "");
-  b.innerHTML = html;
-  chatLog.appendChild(b);
-  chatLog.scrollTop = chatLog.scrollHeight;
-  return b;
-}
-
-async function sendChat() {
-  const prompt = chatInput.value.trim();
-  if (!prompt || chatBusy) return;
-  chatBusy = true;
-  chatSend.disabled = true;
-  chatInput.value = "";
-  addBubble("user", escapeHtml(prompt));
-  const thinking = addBubble("assistant", '<span class="spinner"></span>Thinking…');
-  try {
-    const r = await fetch("/api/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, history: chatHistory, context: chatContext }),
-    });
-    if (!r.ok) throw new Error(await errText(r));
-    const { answer } = await r.json();
-    renderAssistant(thinking, answer || "(no response)");
-    chatHistory.push({ role: "user", content: prompt });
-    chatHistory.push({ role: "assistant", content: answer || "" });
-    if (chatHistory.length > 16) chatHistory = chatHistory.slice(-16);
-  } catch (err) {
-    thinking.className = "bubble assistant error";
-    thinking.textContent = "Error: " + (err && err.message ? err.message : err);
-  } finally {
-    chatBusy = false;
-    chatSend.disabled = false;
-  }
-}
-
-// Assistant reply = llama's prose + ACCURATE diagrams (from the DB) for any chord it
-// names. llama never supplies fret numbers anymore, so its shapes can't be wrong.
-function renderAssistant(bubble, text) {
-  bubble.className = "bubble assistant";
-  bubble.innerHTML = "";
-  const txt = document.createElement("div");
-  txt.textContent = (text || "").trim() || "(no response)";
-  bubble.appendChild(txt);
-
-  const known = new Set(currentChordLabels());
-  const shapes = [];
-  for (const tok of Fretboard.parseChordTokens(text, known).slice(0, 8)) {
-    const s = Fretboard.chordShape(tok);
-    if (s) shapes.push(s);
-  }
-  if (shapes.length) bubble.appendChild(shapeRow(shapes));
-  chatLog.scrollTop = chatLog.scrollHeight;
-}
-
-chatSend.addEventListener("click", sendChat);
-chatInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
-});
-checkLlm();
-buildChips();
 
 // ---------- Backend status pill ----------
 // The backend runs for the whole life of the app window; while the window is
