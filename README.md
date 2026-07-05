@@ -5,9 +5,14 @@ Local music-practice tool: upload a song, split it into instrument stems with
 sync with per-stem **mute / solo / volume** — so you can drop out the guitar (or any part) and
 play along. For `.mp4`, the video plays muted while the separated stems provide the sound.
 
-**Built so far:** local file upload (`.wav` / `.mp3` / `.mp4`) **and YouTube URL input** →
-separation → synced web player. For YouTube/`.mp4`, the video plays muted with the chosen stems
-removed. Plus a **Chrome extension** that does this in-page on youtube.com.
+**Features:**
+- Local file upload (`.wav` / `.mp3` / `.mp4`) **and YouTube URL input** → separation → synced web player
+- For YouTube/`.mp4`, the video plays muted with the chosen stems removed
+- **Auto key + chord detection**: overlay shows detected key and chord progression synchronized to playback
+- **Chord diagrams with inversions**: every detected chord displays with a dropdown showing all available voicings (inversions) from a verified chord database
+- **Transpose/capo control**: shift displayed key and chords to match a chart in another position
+- **Pentatonic scale overlay**: toggleable full-neck scale diagram for the detected key
+- **Chrome extension**: in-page stem removal directly on youtube.com
 
 ## Requirements
 - Windows with an NVIDIA **Blackwell** GPU (built/tested on an RTX 5080). The GPU is mandatory —
@@ -94,11 +99,18 @@ Cleanup is handled by `POST /api/discard/{id}`; the app uses `GET /api/storage` 
 - **Backend** (`backend/`): FastAPI. On startup `gpu.verify_cuda()` runs a real CUDA op and aborts
   if the GPU isn't usable. `POST /api/upload` stores the file (cache key = SHA-256);
   `POST /api/separate/{hash}` runs `python -m demucs -n htdemucs_6s --device cuda` and flattens the
-  6 stems into `storage/stems/<hash>/`. Stems and the original media are served back to the player.
+  6 stems into `storage/stems/<hash>/`. `POST /api/analyze/{hash}` detects the song's key and chord
+  progression using librosa's beat-synchronous CQT chroma with a bass-driven root prior, then caches
+  results to `analysis.json`. Stems, analysis, and the original media are served back to the player.
+- **Chord diagrams**: detected chord labels are looked up in a vendored chord-shape database
+  (`static/chords-db.js`). For each chord, an "Inversions" button shows all available voicings on the
+  fretboard, so you can learn different fingering positions up the neck. The database has been verified
+  for accuracy and safety.
 - **Frontend** (`static/`): no-build vanilla JS + the Web Audio API. Each stem is decoded into an
   `AudioBuffer` and routed through its own `GainNode`. On Play, all stems start from one shared
   `AudioContext` clock at the same time + offset, giving perfect sync. The muted `<video>` element
-  is driven from the same playhead with light drift correction.
+  is driven from the same playhead with light drift correction. Detected chords and key are overlaid
+  on the video in real time, and the pentatonic scale can be toggled to show soloing positions.
 
 ## Project layout
 ```
@@ -111,4 +123,5 @@ setup.ps1    one-time toolchain + venv install
 ## Notes / scope
 - Everything is **local**; no cloud, no accounts. For personal practice use only.
 - `htdemucs_6s` stems: vocals, guitar, piano, bass, drums, other.
-- Not yet implemented: YouTube download, loop/section-repeat, background job queue.
+- Chord detection and diagrams come from verified, real-world chord databases — no AI-generated shapes.
+- Not yet implemented: loop/section-repeat controls, background job queue.
