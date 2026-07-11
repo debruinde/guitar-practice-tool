@@ -35,6 +35,24 @@ const scaleBtn = document.getElementById("scale-btn");
 const chordsCard = document.getElementById("chords-card");
 const chordsGrid = document.getElementById("chords-grid");
 const chordsKey = document.getElementById("chords-key");
+// Metronome
+const metroToggle = document.getElementById("metro-toggle");
+const metroBpmEl = document.getElementById("metro-bpm");
+const metroSigEl = document.getElementById("metro-sig");
+const metroVolEl = document.getElementById("metro-vol");
+const metroBeatEl = document.getElementById("metro-beat");
+const metroHintEl = document.getElementById("metro-hint");
+// Tuner (modal)
+const tunerOpenBtn = document.getElementById("tuner-open");
+const tunerModal = document.getElementById("tuner-modal");
+const tunerDeviceEl = document.getElementById("tuner-device");
+const tunerNoteEl = document.getElementById("tuner-note");
+const tunerNeedleEl = document.getElementById("tuner-needle");
+const tunerCentsEl = document.getElementById("tuner-cents");
+const tunerStringsEl = document.getElementById("tuner-strings");
+const tunerStatusEl = document.getElementById("tuner-status");
+const tunerDirFlat = document.getElementById("tuner-dir-flat");
+const tunerDirSharp = document.getElementById("tuner-dir-sharp");
 
 // ---------- Audio engine state ----------
 const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -229,6 +247,13 @@ async function loadStems(meta) {
   seekEl.disabled = false;
   offset = 0;
   isPlaying = false;
+  // Reset speed to 1x for the new source — cached stretch variants belong to the
+  // previous buffers and are now stale. Keeps the metronome coupling honest too.
+  currentSpeed = 1;
+  speedEl.value = 1;
+  speedVal.textContent = "100%";
+  metroResync();
+  updateMetroUI();
   updateTransportUI();
 }
 
@@ -311,8 +336,12 @@ document.addEventListener("fullscreenchange", () => {
 // Keyboard shortcuts (ignored while typing in the URL box).
 document.addEventListener("keydown", (e) => {
   const t = e.target;
-  if (t && ((t.tagName === "INPUT" && t.type === "text") || t.tagName === "TEXTAREA")) return;
+  if (t && ((t.tagName === "INPUT" && t.type === "text") || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
 
+  if (!tunerModal.hidden) {   // tuner open: Esc closes it, nothing else runs
+    if (e.key === "Escape") { e.preventDefault(); closeTuner(); }
+    return;
+  }
   if (e.key === "Escape" && theater) { setTheater(false); return; }
   if (playerPanel.hidden || !stems.length) return;
 
@@ -332,6 +361,8 @@ document.addEventListener("keydown", (e) => {
     case "s": case "S": // toggle pentatonic scale overlay
       if (analysis) { e.preventDefault(); toggleScale(); }
       break;
+    case "m": case "M": // toggle metronome
+      e.preventDefault(); metroToggleFn(); break;
     case "f": case "F": // toggle fullscreen
       if (hasVideo) { e.preventDefault(); setTheater(!theater); }
       break;
@@ -356,7 +387,7 @@ seekEl.addEventListener("pointercancel", () => { seekDragging = false; });
 const pct = (x) => Math.round(x * 100) + "%";
 
 // Dragging updates the label live; the actual (offline) stretch applies on release.
-speedEl.addEventListener("input", () => { speedVal.textContent = pct(parseFloat(speedEl.value)); });
+speedEl.addEventListener("input", () => { speedVal.textContent = pct(parseFloat(speedEl.value)); updateMetroUI(); });
 speedEl.addEventListener("change", () => applySpeed(parseFloat(speedEl.value)));
 
 let preparing = false;
@@ -399,6 +430,8 @@ function switchToSpeed(S) {
   currentSpeed = S;
   offset = songPos;
   if (hasVideo) { videoEl.playbackRate = S; videoEl.currentTime = songPos; }
+  metroResync();
+  updateMetroUI();
   if (wasPlaying) play(); else updateTransportUI();
 }
 
@@ -412,6 +445,320 @@ function setMasterVolume(v) {
 }
 function nudgeVolume(d) { setMasterVolume(parseFloat(volumeEl.value) + d); }
 volumeEl.addEventListener("input", () => setMasterVolume(parseFloat(volumeEl.value)));
+
+// ---------- Metronome ----------
+// The click tempo = the song's detected tempo × the current speed. When the track
+// is playing we phase-lock clicks to the analysis beat grid (so they land on the
+// song's own beats); otherwise the metronome free-runs at that tempo. Typing a BPM
+// drives the speed slider (clamped to its 50–100% range), and vice-versa.
+let metroBaseTempo = 120;   // song tempo at 100% speed (from analysis; else default)
+const metro = {
+  on: false, beatsPerMeasure: 4, clickVol: 0.7,
+  timer: null, mode: null, nextTime: 0, beatCount: 0, nextBeatIdx: 0,
+};
+const METRO_LOOKAHEAD = 0.12;  // schedule clicks this far ahead (s)
+const METRO_TICK = 25;         // scheduler poll interval (ms)
+
+// Speed the UI intends (slider value) vs. what the audio engine is actually at.
+const displaySpeed = () => parseFloat(speedEl.value) || currentSpeed;
+const metroBpm = () => metroBaseTempo * currentSpeed;          // real click tempo
+const beatWallTime = (st) => startedAt + (st - offset) / currentSpeed; // song-t -> ctx clock
+
+// Forget where we were in the beat grid; the next scheduler tick re-anchors to the
+// current playhead. Called on every transport change (play/pause/seek/speed).
+function metroResync() { metro.mode = null; }
+
+function scheduleClick(time, accent) {
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = "square";
+  osc.frequency.value = accent ? 2000 : 1400;
+  const peak = Math.max(0.0002, metro.clickVol * (accent ? 1 : 0.5));
+  g.gain.setValueAtTime(0.0001, time);
+  g.gain.exponentialRampToValueAtTime(peak, time + 0.001);
+  g.gain.exponentialRampToValueAtTime(0.0001, time + 0.05);
+  osc.connect(g); g.connect(ctx.destination);   // independent of the stem master gain
+  osc.start(time); osc.stop(time + 0.06);
+  setTimeout(() => flashBeat(accent), Math.max(0, (time - ctx.currentTime) * 1000));
+}
+
+function flashBeat(accent) {
+  if (!metroBeatEl) return;
+  metroBeatEl.classList.remove("hit", "accent");
+  void metroBeatEl.offsetWidth;   // restart the CSS transition
+  metroBeatEl.classList.add("hit");
+  if (accent) metroBeatEl.classList.add("accent");
+  setTimeout(() => metroBeatEl.classList.remove("hit", "accent"), 110);
+}
+
+function metroScheduler() {
+  const ahead = ctx.currentTime + METRO_LOOKAHEAD;
+  const beats = analysis && Array.isArray(analysis.beats) ? analysis.beats : null;
+  const locked = isPlaying && beats && beats.length > 1;
+  const mode = locked ? "locked" : "free";
+
+  if (mode !== metro.mode) {   // transport changed — re-anchor the cursor
+    metro.mode = mode;
+    if (locked) {
+      const ph = playhead();
+      const i = beats.findIndex((b) => b >= ph - 1e-3);
+      metro.nextBeatIdx = i < 0 ? beats.length : i;
+    } else {
+      metro.nextTime = Math.max(metro.nextTime, ctx.currentTime + 0.06);
+    }
+  }
+
+  if (locked) {
+    while (metro.nextBeatIdx < beats.length && beatWallTime(beats[metro.nextBeatIdx]) < ctx.currentTime) {
+      metro.nextBeatIdx++;   // drop beats already in the past
+    }
+    while (metro.nextBeatIdx < beats.length) {
+      const wt = beatWallTime(beats[metro.nextBeatIdx]);
+      if (wt >= ahead) break;
+      scheduleClick(wt, metro.nextBeatIdx % metro.beatsPerMeasure === 0);
+      metro.nextBeatIdx++;
+    }
+  } else {
+    const spb = 60 / Math.max(1, metroBpm());
+    while (metro.nextTime < ahead) {
+      scheduleClick(metro.nextTime, metro.beatCount % metro.beatsPerMeasure === 0);
+      metro.nextTime += spb;
+      metro.beatCount++;
+    }
+  }
+}
+
+function metroStart() {
+  if (metro.on) return;
+  if (ctx.state === "suspended") ctx.resume();
+  metro.on = true;
+  metro.mode = null;
+  metro.beatCount = 0;
+  metro.nextTime = ctx.currentTime + 0.12;
+  metro.timer = setInterval(metroScheduler, METRO_TICK);
+  updateMetroUI();
+}
+
+function metroStop() {
+  metro.on = false;
+  if (metro.timer) { clearInterval(metro.timer); metro.timer = null; }
+  updateMetroUI();
+}
+
+function metroToggleFn() { metro.on ? metroStop() : metroStart(); }
+
+function updateMetroUI() {
+  if (!metroToggle) return;
+  metroToggle.textContent = metro.on ? "■ Stop" : "▶ Start";
+  metroToggle.classList.toggle("active", metro.on);
+  const bpm = Math.round(metroBaseTempo * displaySpeed());
+  if (document.activeElement !== metroBpmEl) metroBpmEl.value = bpm;
+  if (metroHintEl) {
+    const base = Math.round(metroBaseTempo);
+    metroHintEl.textContent = displaySpeed() === 1
+      ? `song tempo · ${base} BPM`
+      : `${base} × ${Math.round(displaySpeed() * 100)}% = ${bpm} BPM`;
+  }
+}
+
+// Typed BPM -> speed slider (clamped to its range), then reflect the achievable BPM.
+function applyBpm(bpm) {
+  bpm = Math.max(30, Math.min(300, bpm || metroBaseTempo));
+  let s = metroBaseTempo > 0 ? bpm / metroBaseTempo : 1;
+  s = Math.max(0.5, Math.min(1, s));
+  speedEl.value = s;
+  speedVal.textContent = pct(s);
+  metroBpmEl.value = Math.round(metroBaseTempo * s);   // achievable BPM (may clamp)
+  applySpeed(s);
+}
+
+metroToggle.addEventListener("click", metroToggleFn);
+metroBpmEl.addEventListener("change", () => applyBpm(parseInt(metroBpmEl.value, 10)));
+metroBpmEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { applyBpm(parseInt(metroBpmEl.value, 10)); metroBpmEl.blur(); }
+});
+metroSigEl.addEventListener("change", () => { metro.beatsPerMeasure = parseInt(metroSigEl.value, 10) || 4; });
+metroVolEl.addEventListener("input", () => { metro.clickVol = parseFloat(metroVolEl.value); });
+
+// ---------- Tuner (mic / audio-interface pitch detection, in a modal) ----------
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const TUNER_STRINGS = [  // standard tuning, low to high
+  { name: "E", midi: 40 }, { name: "A", midi: 45 }, { name: "D", midi: 50 },
+  { name: "G", midi: 55 }, { name: "B", midi: 59 }, { name: "E", midi: 64 },
+];
+const tuner = { on: false, stream: null, source: null, analyser: null, raf: null, buf: null, lastF: 0, hold: 0, deviceId: null };
+
+const freqToMidi = (f) => 69 + 12 * Math.log2(f / 440);
+const midiToFreq = (m) => 440 * Math.pow(2, (m - 69) / 12);
+const noteName = (m) => NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+
+// Autocorrelation pitch detector (ACF2+, Chris Wilson / WebAudio pitch-detect, MIT).
+function autoCorrelate(buf, sr) {
+  const N = buf.length;
+  let rms = 0;
+  for (let i = 0; i < N; i++) rms += buf[i] * buf[i];
+  if (Math.sqrt(rms / N) < 0.01) return -1;   // too quiet to trust
+  let r1 = 0, r2 = N - 1;
+  const thr = 0.2;
+  for (let i = 0; i < N / 2; i++) if (Math.abs(buf[i]) < thr) { r1 = i; break; }
+  for (let i = 1; i < N / 2; i++) if (Math.abs(buf[N - i]) < thr) { r2 = N - i; break; }
+  const b = buf.slice(r1, r2);
+  const M = b.length;
+  if (M < 2) return -1;
+  const c = new Float32Array(M);
+  for (let i = 0; i < M; i++) for (let j = 0; j < M - i; j++) c[i] += b[j] * b[j + i];
+  let d = 0;
+  while (d < M - 1 && c[d] > c[d + 1]) d++;
+  let maxv = -1, maxp = -1;
+  for (let i = d; i < M; i++) if (c[i] > maxv) { maxv = c[i]; maxp = i; }
+  if (maxp <= 0) return -1;
+  let T = maxp;
+  const x1 = c[T - 1] || 0, x2 = c[T], x3 = c[T + 1] || c[T];   // parabolic interp
+  const a = (x1 + x3 - 2 * x2) / 2, bb = (x3 - x1) / 2;
+  if (a) T = T - bb / (2 * a);
+  return sr / T;
+}
+
+function openTuner() {
+  tunerModal.hidden = false;
+  tunerStatusEl.hidden = true;
+  tunerStart(tuner.deviceId);
+}
+function closeTuner() {
+  tunerModal.hidden = true;
+  tunerStop();
+}
+
+async function tunerStart(deviceId) {
+  const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  if (deviceId) audio.deviceId = { exact: deviceId };   // e.g. the HX Stomp / interface
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio });
+  } catch (_) {
+    if (deviceId) { tuner.deviceId = null; return tunerStart(null); }  // stale device -> default input
+    tunerStatusEl.hidden = false;
+    tunerStatusEl.textContent = "Couldn't open that input. Allow microphone access (or choose another input) and try again.";
+    return;
+  }
+  if (ctx.state === "suspended") await ctx.resume();
+  tuner.stream = stream;
+  const track = stream.getAudioTracks()[0];
+  tuner.deviceId = (track && track.getSettings && track.getSettings().deviceId) || deviceId || null;
+  tuner.source = ctx.createMediaStreamSource(stream);
+  tuner.analyser = ctx.createAnalyser();
+  tuner.analyser.fftSize = 2048;
+  tuner.buf = new Float32Array(tuner.analyser.fftSize);
+  tuner.source.connect(tuner.analyser);   // deliberately NOT to destination (no feedback)
+  tuner.on = true;
+  tuner.lastF = 0;
+  await populateDevices();   // labels are only available once permission is granted
+  tunerLoop();
+}
+
+function tunerStop() {
+  tuner.on = false;
+  if (tuner.raf) cancelAnimationFrame(tuner.raf);
+  tuner.raf = null;
+  if (tuner.source) { try { tuner.source.disconnect(); } catch (_) {} }
+  if (tuner.stream) tuner.stream.getTracks().forEach((t) => t.stop());
+  tuner.stream = tuner.source = tuner.analyser = null;
+  resetTunerReadout();
+}
+
+function resetTunerReadout() {
+  tunerNoteEl.textContent = "—";
+  tunerNoteEl.classList.remove("in-tune");
+  tunerCentsEl.textContent = "—";
+  tunerCentsEl.classList.remove("in-tune");
+  setDir(0, false);
+  setNeedle(0, false);
+  highlightString(-1, false);
+}
+
+async function populateDevices() {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const inputs = devices.filter((d) => d.kind === "audioinput");
+    tunerDeviceEl.innerHTML = "";
+    inputs.forEach((d, i) => {
+      const opt = document.createElement("option");
+      opt.value = d.deviceId;
+      opt.textContent = d.label || `Input ${i + 1}`;
+      tunerDeviceEl.appendChild(opt);
+    });
+    if (tuner.deviceId) tunerDeviceEl.value = tuner.deviceId;
+  } catch (_) { /* enumeration blocked -> leave the picker empty */ }
+}
+
+function tunerLoop() {
+  if (!tuner.on) return;
+  tuner.analyser.getFloatTimeDomainData(tuner.buf);
+  const f = autoCorrelate(tuner.buf, ctx.sampleRate);
+  if (f > 0 && f < 1200) {
+    tuner.lastF = tuner.lastF ? tuner.lastF * 0.7 + f * 0.3 : f;   // light smoothing
+    tuner.hold = 0;
+    const midi = Math.round(freqToMidi(tuner.lastF));
+    const cents = Math.round(1200 * Math.log2(tuner.lastF / midiToFreq(midi)));
+    const inTune = Math.abs(cents) <= 5;
+    tunerNoteEl.textContent = noteName(midi);
+    tunerNoteEl.classList.toggle("in-tune", inTune);
+    tunerCentsEl.textContent = inTune
+      ? "in tune ✓"
+      : `${cents > 0 ? "+" : ""}${cents}¢ · ${cents > 0 ? "tune down" : "tune up"}`;
+    tunerCentsEl.classList.toggle("in-tune", inTune);
+    setDir(cents, inTune);
+    setNeedle(cents, inTune);
+    highlightString(nearestStringIdx(midi), inTune);
+  } else if (++tuner.hold > 20) {   // ~0.3s of silence -> clear the readout
+    tuner.lastF = 0;
+    resetTunerReadout();
+  }
+  tuner.raf = requestAnimationFrame(tunerLoop);
+}
+
+function setDir(cents, inTune) {
+  tunerDirFlat.classList.toggle("lit", !inTune && cents < 0);   // flat -> tune up
+  tunerDirSharp.classList.toggle("lit", !inTune && cents > 0);  // sharp -> tune down
+}
+
+function setNeedle(cents, inTune) {
+  const c = Math.max(-50, Math.min(50, cents));
+  tunerNeedleEl.style.left = (50 + c) + "%";
+  tunerNeedleEl.classList.toggle("in-tune", inTune);
+}
+
+function nearestStringIdx(midi) {
+  let best = -1, bd = Infinity;
+  TUNER_STRINGS.forEach((s, i) => { const d = Math.abs(s.midi - midi); if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+
+function buildTunerStrings() {
+  tunerStringsEl.innerHTML = "";
+  TUNER_STRINGS.forEach((s) => {
+    const el = document.createElement("div");
+    el.className = "tuner-string";
+    el.textContent = s.name;
+    tunerStringsEl.appendChild(el);
+  });
+}
+function highlightString(idx, inTune) {
+  [...tunerStringsEl.children].forEach((c, i) => {
+    c.classList.toggle("active", i === idx && !inTune);
+    c.classList.toggle("in-tune", i === idx && inTune);
+  });
+}
+
+tunerOpenBtn.addEventListener("click", openTuner);
+tunerModal.querySelectorAll("[data-tuner-close]").forEach((el) => el.addEventListener("click", closeTuner));
+tunerDeviceEl.addEventListener("change", () => {
+  const id = tunerDeviceEl.value;
+  tuner.deviceId = id;
+  tunerStop();
+  tunerStart(id);   // reopen on the chosen interface
+});
+buildTunerStrings();
 
 async function play() {
   if (!stems.length) return;
@@ -428,6 +775,7 @@ async function play() {
   }
   startedAt = when;
   isPlaying = true;
+  metroResync();   // re-anchor metronome clicks to the song's beat grid from here
 
   if (hasVideo) {
     try { videoEl.currentTime = offset; videoEl.playbackRate = currentSpeed; await videoEl.play(); } catch (_) {}
@@ -443,6 +791,7 @@ function pause() {
   isPlaying = false;
   if (hasVideo) videoEl.pause();
   cancelAnimationFrame(rafId);
+  metroResync();
   updateTransportUI();
 }
 
@@ -461,6 +810,7 @@ function seekTo(t) {
   if (isPlaying) { stopSources(); isPlaying = false; }
   offset = Math.max(0, Math.min(t, duration));
   if (hasVideo) videoEl.currentTime = offset;
+  metroResync();
   if (wasPlaying) play(); else updateTransportUI();
 }
 
@@ -493,6 +843,7 @@ function updateTransportUI() {
 function teardown() {
   currentHash = null;
   stopSources();
+  metroStop();   // the metronome UI is inside the player panel we're about to hide
   cancelAnimationFrame(rafId);
   for (const s of stems) s.gain.disconnect();
   stems = [];
@@ -525,6 +876,8 @@ function renderAnalysis() {
   if (!analysis || !analysis.chords || !analysis.chords.length) { clearAnalysis(); return; }
   keyInfo = Fretboard.pentatonicForKey(analysis.key);  // {rootPc, pcs, major} or null
   transpose = 0;
+  metroBaseTempo = analysis.tempo || 120;   // metronome defaults to the detected tempo
+  updateMetroUI();
   overlayEl.classList.toggle("inflow", !hasVideo);  // float over video, else sit in flow
   overlayEl.hidden = false;
   scaleBtn.hidden = false;
@@ -590,15 +943,16 @@ function renderChordsPanel() {
       diagramWrap.innerHTML = Fretboard.renderChordDiagram(shape);
       card.appendChild(diagramWrap);
 
-      // Inversions button & dropdown
+      // Basic shape stays visible; a compact button expands the other voicings.
       const voicings = Fretboard.chordVoicings(label);
       if (voicings.length > 1) {
         const dropdownContainer = document.createElement("div");
         dropdownContainer.className = "chord-dropdown";
 
         const btn = document.createElement("button");
-        btn.className = "btn btn-small";
-        btn.textContent = `↕ ${voicings.length} inversions`;
+        btn.className = "btn-voicings";
+        const more = voicings.length - 1;
+        btn.textContent = `+ ${more} more`;
 
         const voicingsPanel = document.createElement("div");
         voicingsPanel.className = "chord-voicings-panel";
@@ -606,8 +960,10 @@ function renderChordsPanel() {
         voicingsPanel.appendChild(renderShapeRow(voicings));
 
         btn.addEventListener("click", () => {
-          voicingsPanel.hidden = !voicingsPanel.hidden;
-          btn.classList.toggle("active", !voicingsPanel.hidden);
+          const open = voicingsPanel.hidden;
+          voicingsPanel.hidden = !open;
+          btn.classList.toggle("active", open);
+          btn.textContent = open ? "− hide" : `+ ${more} more`;
         });
 
         dropdownContainer.appendChild(btn);
@@ -667,6 +1023,8 @@ function clearAnalysis() {
   analysis = null;
   keyInfo = null;
   transpose = 0;
+  metroBaseTempo = 120;   // no song tempo known -> plain metronome default
+  updateMetroUI();
   lastChordIdx = -2;
   overlayEl.hidden = true;
   overlayEl.classList.remove("inflow");
@@ -702,8 +1060,18 @@ async function pollHealth() {
     const r = await fetch("/healthz", { cache: "no-store" });
     if (r.ok) {
       healthFails = 0;
-      statusPill.className = "status-pill ok";
-      statusPillText.textContent = "Backend running";
+      const data = await r.json().catch(() => ({}));
+      const gpu = data && data.gpu;
+      if (gpu && gpu.ok === false) {
+        statusPill.className = "status-pill bad";
+        statusPillText.textContent = "GPU error";
+      } else if (gpu && gpu.ok === null) {
+        statusPill.className = "status-pill ok";
+        statusPillText.textContent = "Starting GPU…";
+      } else {
+        statusPill.className = "status-pill ok";
+        statusPillText.textContent = "Backend running";
+      }
       return;
     }
   } catch (_) {}
@@ -757,26 +1125,75 @@ async function refreshStorage() {
       <span class="si-badge">${it.has_video ? "Video" : "Audio"}</span>
       <span class="si-title">${escapeHtml(it.title)}</span>
       <span class="si-size">${it.size_mb} MB</span>
+      <button class="si-zip" title="Download all stems as a ZIP">⬇ ZIP</button>
       <button class="si-del">Delete</button>`;
-    row.querySelector(".si-del").addEventListener("click", async () => {
-      await fetch("/api/discard/" + it.hash, { method: "POST" });
-      if (it.hash === currentHash) { teardown(); statusEl.hidden = true; }
-      refreshStorage();
+    const zipBtn = row.querySelector(".si-zip");
+    zipBtn.addEventListener("click", () => exportZip(it.hash, zipBtn));
+    const delBtn = row.querySelector(".si-del");
+    delBtn.addEventListener("click", async () => {
+      delBtn.disabled = true;
+      delBtn.textContent = "Deleting…";
+      try {
+        const r = await fetch("/api/discard/" + it.hash, { method: "POST" });
+        const res = await r.json().catch(() => ({}));
+        if (it.hash === currentHash) { teardown(); statusEl.hidden = true; }
+        if (res && res.remaining) {
+          setStatus(`Couldn't fully delete “${it.title}” — a file is open or locked (OneDrive/AV). Close the player and retry.`, "error");
+        }
+      } catch (err) {
+        setStatus("Delete failed: " + (err.message || err), "error");
+      } finally {
+        refreshStorage();
+      }
     });
     storageList.appendChild(row);
   }
 }
 
 clearAllBtn.addEventListener("click", async () => {
-  await fetch("/api/storage/clear", { method: "POST" });
-  teardown();
-  statusEl.hidden = true;
-  refreshStorage();
+  if (!window.confirm("Delete ALL cached stems and downloads? This can't be undone.")) return;
+  clearAllBtn.disabled = true;
+  const prev = clearAllBtn.textContent;
+  clearAllBtn.textContent = "Clearing…";
+  try {
+    const r = await fetch("/api/storage/clear", { method: "POST" });
+    const res = await r.json().catch(() => ({}));
+    teardown();
+    statusEl.hidden = true;
+    if (res && res.remaining) {
+      setStatus(`Cleared, but ${res.remaining} item(s) couldn't be fully removed (files locked). Retry after closing the app.`, "error");
+    }
+  } catch (err) {
+    setStatus("Clear failed: " + (err.message || err), "error");
+  } finally {
+    clearAllBtn.textContent = prev;
+    refreshStorage();
+  }
 });
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// Download a source's stems as a ZIP. Inside the desktop window WebView2 blocks
+// browser downloads, so the backend writes the zip to ~/Downloads instead.
+async function exportZip(hash, btn) {
+  if (window.chrome && window.chrome.webview) {
+    if (btn) { btn.disabled = true; btn.textContent = "Zipping…"; }
+    try {
+      const r = await fetch("/api/export/" + hash + "/save", { method: "POST" });
+      if (!r.ok) throw new Error(await errText(r));
+      const res = await r.json();
+      setStatus("Saved to Downloads: " + res.name, "ok");
+    } catch (err) {
+      setStatus("ZIP export failed: " + (err.message || err), "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "⬇ ZIP"; }
+    }
+  } else {
+    location.href = "/api/export/" + hash + ".zip";
+  }
 }
 
 refreshStorage();

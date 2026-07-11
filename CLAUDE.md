@@ -23,8 +23,38 @@ any stem removed (e.g. mute the guitar to play along).
   chart written in another position
 - **Pentatonic scale overlay** (Phase 4): a toggleable full-neck fretboard of the recommended
   soloing pentatonic for the detected key (off by default; `S` key / button)
+- **Metronome** (Phase 5): Web Audio click track that defaults to the detected tempo and
+  phase-locks its clicks to the analysis beat grid while playing (free-runs otherwise). Two-way
+  coupled to the speed slider — dragging the slider updates the BPM, and typing a BPM drives the
+  slider (clamped to its 50–100% range). Accent on beat 1, selectable beats/bar, own click volume,
+  `M` toggle.
+- **Guitar tuner** (Phase 5): opened from a header **🎸 Tuner** button as a modal (not an always-on
+  card). Chromatic tuner (`getUserMedia` → autocorrelation pitch detection) with a cents needle,
+  tune up/down hint, and string guide. An **audio-input device picker** (`enumerateDevices`) lets you
+  select an interface such as an **HX Stomp** instead of the built-in mic. The input is never routed
+  to output (no feedback).
 - **Ask llama** (Phase 4): a chat box backed by a local Ollama model for musical questions
   (voicings/inversions, theory), seeded with the song's detected key + chords as context
+- **Vocal practice page** (Phase 6): a second page at `/vocal.html` (header link from the guitar
+  page; guitar page untouched otherwise). Loads any separated song (cached library, YouTube, or
+  upload), plays the stems with the **lead vocal muted by default** (that's the part you sing),
+  and shows a scrolling **piano roll** of the auto-extracted lead-vocal melody under the video.
+  Live **mic pitch tracking** (same `getUserMedia` + autocorrelation pattern as the tuner, with the
+  device picker for interfaces like the HX Stomp) draws your pitch trace over the reference bars,
+  colored by cents error. **Loop A/B** for phrase practice; `M` toggles the mic.
+- **Take grading + coaching** (Phase 6): after each take (pause or song end) the page grades
+  per-note accuracy (±50¢ hit criterion, full credit ≤20¢), rolls notes up into phrases, shows the
+  worst phrases with one-click practice loops, and runs a **deterministic rule engine** (no LLM)
+  that maps findings (flat sustains, scooped onsets, downward drift, passaggio trouble band, entry
+  timing, non-vibrato instability, dropped notes) to advice from published voice-pedagogy research,
+  with citations shown in the UI. **Octave folding** (default on) lets you sing in your own octave.
+  A **click-based latency calibration** (stored per input device) makes timing feedback honest;
+  uncalibrated takes get automatic lag compensation for pitch but no timing rules. Take summaries
+  persist to `takes.json` beside the stems (never raw traces).
+- **Export** (Phase 6): **⬇ ZIP** of all stems (+ `analysis.json`/`melody.json`/`vocal.mid`) from
+  both pages, and **⬇ Vocal MIDI** from the vocal page. In a browser these are direct downloads;
+  inside the desktop window (WebView2 blocks downloads) the backend writes to `~/Downloads` instead
+  (`POST /api/export/{hash}/save`, `POST /api/melody/{hash}/midi/save`).
 
 ## Stack (as built in Phase 1)
 - **Stem separation:** Demucs, `htdemucs_6s` model (6 stems), Python / PyTorch
@@ -38,8 +68,10 @@ any stem removed (e.g. mute the guitar to play along).
   chords scored with a **bass-stem root prior** (the isolated bass is the strongest cue), a **soft
   key constraint** (Krumhansl-Schmuckler key, then bias toward diatonic chords), a bias toward simple
   triads, and Viterbi smoothing + short-segment merge + `N.C.` for silence. Labels use key-aware
-  flat/sharp spelling so they match real charts. (First-ever run pays a one-time ~50s numba JIT
-  compile, cached to disk thereafter; warm runs are ~5s.)
+  flat/sharp spelling so they match real charts. Also exports `tempo` and the `beats` array
+  (onset times, seconds) that the frontend metronome phase-locks to. (First-ever run pays a one-time
+  ~50s numba JIT compile, cached to disk thereafter; warm runs are ~5s.) Caches lacking `beats`
+  (analyzed before Phase 5) are transparently recomputed on next analyze when the stems still exist.
 - **Chord shapes:** (Phase 4) verified voicings come from the vendored **`static/chords-db.js`**
   (MIT, github.com/tombatossals/chords-db) — multiple real positions per chord. `static/fretboard.js`
   is the shared SVG renderer + DB lookup (`chordVoicings`/`chordShape`, converting the DB's
@@ -51,11 +83,30 @@ any stem removed (e.g. mute the guitar to play along).
   overridable with `OLLAMA_URL` / `OLLAMA_MODEL` env vars. The chat is **theory-only**: llama
   explains and *names* chords; the app draws every diagram from the DB, so llama can never produce a
   wrong shape.
+- **Vocal melody extraction:** (Phase 6) `backend/melody.py` — the separated `vocals.wav` through
+  **torchcrepe** (CREPE "full" on CUDA, 10 ms hop, Viterbi decoding) → periodicity-gated voicing →
+  hysteresis note segmentation (a new note needs 40 ms on the new semitone, so vibrato doesn't
+  flicker) → `melody.json` (note events + a 50 Hz fractional-MIDI contour + the tuning offset) and
+  a tempo-aware `vocal.mid` (mido, tempo from `analysis.json`). Cached beside the stems with a
+  `melody_version` staleness check, same pattern as `analysis.py`; heavy imports stay lazy.
+- **ZIP export:** (Phase 6) `backend/export.py` — `ZIP_STORED` (WAVs don't compress) streamed by
+  `GET /api/export/{hash}.zip` via an unseekable-sink `zipfile` writer (bounded memory, no temp
+  file), or written to `~/Downloads` by the `/save` variants for the WebView2 desktop window.
+- **Vocal page frontend:** (Phase 6) `static/vocal.html` + `vocal.css` + `vocal.js` (page
+  controller; audio engine copied from `app.js`, fixed at 1× speed) + `vocal-roll.js` (canvas piano
+  roll, 8 s window, playhead pinned at 25 %) + `vocal-grade.js` (pure grading + coaching functions,
+  no DOM — testable headlessly with Deno). Grading is client-side; only take *summaries* go to the
+  backend (`GET/POST /api/takes/{hash}`).
 
 ## Hardware
 - Machine has an **NVIDIA RTX 5080 (CUDA)** — Blackwell, sm_120. Demucs uses the GPU.
-- Uses the **cu128** CUDA build of PyTorch (the only build with sm_120 support). Startup verifies
-  `torch.cuda.is_available()` and runs a real CUDA op, failing loudly if the GPU isn't used.
+- Uses the **cu128** CUDA build of PyTorch (the only build with sm_120 support). GPU verification
+  (`torch.cuda.is_available()` + a real CUDA op) runs **in a background thread at startup** so the
+  window/page appears immediately; the result is exposed via `/healthz` (`gpu.ok`) and shown in the
+  header pill, and the first separation still fails loudly if the GPU is unusable. `torch` is imported
+  **lazily** (only when separating) — `backend.main` imports in ~0.3s, so the app launches fast.
+- On desktop-app close (`app.py`), a Yes/No prompt asks whether to keep the cached stems; **No** hits
+  `/api/storage/clear` to wipe them.
 - Separation takes only a few seconds per track; results are cached by file hash for instant replays.
 
 ## Build plan (phased)
@@ -72,6 +123,17 @@ any stem removed (e.g. mute the guitar to play along).
   `GET /api/llm/health`. Analysis is cached per file hash (`analysis.json`) alongside the stems.
   Accuracy pass: bass-driven + key-constrained detection, chord diagrams from the vendored
   chords-db, a transpose/capo control, and a theory-only llama chat (no model-drawn shapes).
+- **Phase 5 — DONE:** metronome (beat-grid phase-locked, coupled to the speed slider) and the
+  chromatic guitar tuner modal with an audio-input device picker.
+- **Phase 6 — DONE:** vocal practice — a separate `/vocal.html` page (existing guitar page and
+  `app.py` close-prompt behavior unchanged): lead-vocal → MIDI melody extraction (torchcrepe on
+  GPU, `backend/melody.py`), scrolling piano roll under the video, live mic pitch trace, loop A/B,
+  take grading with a cited rule-based coaching engine (`static/vocal-grade.js`), per-device
+  latency calibration, take history (`takes.json`), and stems-ZIP / vocal-MIDI export
+  (`backend/export.py`) with a ⬇ ZIP button on both pages. New endpoints:
+  `POST /api/melody/{hash}`, `GET /api/melody/{hash}/midi` (+`/save`),
+  `GET /api/export/{hash}.zip`, `POST /api/export/{hash}/save`, `GET|POST /api/takes/{hash}`.
+  New deps: `torchcrepe>=0.0.24`, `mido`.
 
 ## Important constraints
 - **Demucs is NOT real-time.** Separation runs offline (fast on this GPU, but a discrete step). The
@@ -85,6 +147,11 @@ any stem removed (e.g. mute the guitar to play along).
   library — only llama-suggested voicings depend on the model (validated before drawing).
 - Downloading YouTube audio is a gray area under YouTube's ToS. Personal practice only; no
   distribution/sharing features.
+- The extracted vocal melody is a **guide, not ground truth** (Demucs vocal stems can contain
+  harmonies/ad-libs, and CREPE can follow them) — the UI says so. Grading needs headphones: with
+  speakers the mic hears the song, so the guide vocal force-mutes during takes and the singer is
+  told to use headphones. Timing feedback only activates after the click calibration, because an
+  uncalibrated input's hardware delay is indistinguishable from singing late.
 
 ## Working style
 - Start in **plan mode**; confirm approach before writing code.

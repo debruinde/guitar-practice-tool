@@ -1,16 +1,18 @@
 """FastAPI app: upload -> Demucs separation -> serve stems + static player."""
 from __future__ import annotations
 
+import json
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analysis, config, separation, youtube
+from . import analysis, config, export, melody, separation, youtube
 from .gpu import verify_cuda
 
 
@@ -18,13 +20,34 @@ class YouTubeRequest(BaseModel):
     url: str
 
 
+class TakeBody(BaseModel):
+    take: dict
+
+
+# GPU readiness, filled in by a background thread so startup never blocks on the
+# (slow) torch import + CUDA init. `ok` is None until the check finishes.
+GPU_STATUS: dict = {"ok": None, "name": None, "error": None}
+
+
+def _init_gpu() -> None:
+    """Verify CUDA + cap CPU threads off the request path (see GPU_STATUS)."""
+    try:
+        name = verify_cuda()  # imports torch, runs a real kernel; fails loudly
+        import torch
+        torch.set_num_threads(config.CPU_THREADS)  # don't peg every CPU core
+        GPU_STATUS.update(ok=True, name=name)
+        print(f"[cpu] torch threads capped at {config.CPU_THREADS} (of {os_cpu_count()} cores)")
+    except Exception as e:
+        GPU_STATUS.update(ok=False, error=str(e))
+        print(f"[gpu] verification FAILED: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     config.ensure_dirs()
-    verify_cuda()  # fail loudly if the GPU isn't usable
-    import torch
-    torch.set_num_threads(config.CPU_THREADS)  # don't peg every CPU core
-    print(f"[cpu] torch threads capped at {config.CPU_THREADS} (of {os_cpu_count()} cores)")
+    # Kick GPU verification into the background so the window/page appears at once;
+    # the first separation still fails loudly if the GPU turns out to be unusable.
+    threading.Thread(target=_init_gpu, daemon=True).start()
     yield
 
 
@@ -138,6 +161,91 @@ async def analyze(file_hash: str):
         raise HTTPException(500, str(e))
 
 
+@app.post("/api/melody/{file_hash}")
+async def melody_extract(file_hash: str):
+    """Extract the lead-vocal melody (computes once, then serves cached)."""
+    if not separation.is_cached(file_hash):
+        raise HTTPException(404, "Not separated yet.")
+    if "vocals" not in separation.load_meta(file_hash).get("stems", []):
+        raise HTTPException(400, "No vocals stem for this source.")
+    try:
+        return melody.extract(file_hash)
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+
+
+@app.get("/api/melody/{file_hash}/midi")
+async def melody_midi(file_hash: str):
+    """Download the extracted lead vocal as a MIDI file."""
+    if not melody.is_extracted(file_hash):
+        raise HTTPException(404, "Melody not extracted yet (POST /api/melody first).")
+    path = melody.ensure_midi(file_hash)
+    name = export.zip_name(file_hash).replace(" - stems.zip", " - vocal.mid")
+    return FileResponse(path, media_type="audio/midi", filename=name)
+
+
+@app.post("/api/melody/{file_hash}/midi/save")
+async def melody_midi_save(file_hash: str):
+    """Write vocal.mid to ~/Downloads (for the desktop window, where WebView2
+    blocks browser-style downloads)."""
+    if not melody.is_extracted(file_hash):
+        raise HTTPException(404, "Melody not extracted yet (POST /api/melody first).")
+    name = export.zip_name(file_hash).replace(" - stems.zip", " - vocal.mid")
+    dest = export.save_file_to_downloads(melody.ensure_midi(file_hash), name)
+    return {"ok": True, "path": str(dest), "name": dest.name}
+
+
+@app.get("/api/export/{file_hash}.zip")
+async def export_zip(file_hash: str):
+    """Stream all stems (+ analysis/melody artifacts) as one stored zip."""
+    if not separation.is_cached(file_hash):
+        raise HTTPException(404, "Not separated yet.")
+    headers = {
+        "Content-Disposition": f'attachment; filename="{export.zip_name(file_hash)}"',
+    }
+    return StreamingResponse(export.iter_zip(file_hash),
+                             media_type="application/zip", headers=headers)
+
+
+@app.post("/api/export/{file_hash}/save")
+async def export_save(file_hash: str):
+    """Write the stems zip to ~/Downloads (for the desktop window, where
+    WebView2 blocks browser-style downloads)."""
+    if not separation.is_cached(file_hash):
+        raise HTTPException(404, "Not separated yet.")
+    dest = export.save_to_downloads(file_hash)
+    return {"ok": True, "path": str(dest), "name": dest.name}
+
+
+def _takes_path(file_hash: str) -> Path:
+    return separation.stem_dir(file_hash) / "takes.json"
+
+
+@app.get("/api/takes/{file_hash}")
+async def takes_get(file_hash: str):
+    """Practice-take history for the vocal page (lives + dies with the stems)."""
+    p = _takes_path(file_hash)
+    try:
+        return {"takes": json.loads(p.read_text(encoding="utf-8")) if p.exists() else []}
+    except Exception:
+        return {"takes": []}
+
+
+@app.post("/api/takes/{file_hash}")
+async def takes_post(file_hash: str, body: TakeBody):
+    """Append one take summary (grade + per-phrase scores; never raw traces)."""
+    if not separation.is_cached(file_hash):
+        raise HTTPException(404, "Not separated yet.")
+    p = _takes_path(file_hash)
+    try:
+        takes = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+    except Exception:
+        takes = []
+    takes = (takes + [body.take])[-30:]
+    p.write_text(json.dumps(takes), encoding="utf-8")
+    return {"takes": takes}
+
+
 
 
 @app.get("/stems/{file_hash}/{stem}.wav")
@@ -181,7 +289,10 @@ def _dir_size_bytes(path: Path) -> int:
 
 @app.post("/api/discard/{file_hash}")
 async def discard(file_hash: str):
-    return {"ok": True, "deleted": _discard_hash(file_hash)}
+    deleted = _discard_hash(file_hash)
+    # OneDrive/AV can lock files; report whether anything survived so the UI can say so.
+    remaining = separation.stem_dir(file_hash).exists() or _find_upload(file_hash) is not None
+    return {"ok": not remaining, "deleted": deleted, "remaining": remaining}
 
 
 @app.get("/api/storage")
@@ -227,12 +338,19 @@ async def storage_clear():
         for f in config.UPLOADS.iterdir():
             if f.is_file():
                 f.unlink(missing_ok=True)
-    return {"ok": True, "cleared": cleared}
+    # Remove any now-empty stem dirs left behind by a locked rmtree.
+    remaining = 0
+    if config.STEMS.exists():
+        for d in [p for p in config.STEMS.iterdir() if p.is_dir()]:
+            if separation.purge_stems(d.name):
+                continue
+            remaining += 1
+    return {"ok": remaining == 0, "cleared": cleared, "remaining": remaining}
 
 
 @app.get("/healthz")
 async def healthz():
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, "gpu": GPU_STATUS})
 
 
 # Brand assets (icon) used by the web UI.

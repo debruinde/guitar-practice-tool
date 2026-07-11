@@ -6,6 +6,7 @@ The Chrome extension talks to the same 127.0.0.1:8000 while the window is open.
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
 import urllib.request
@@ -18,12 +19,39 @@ ROOT = Path(__file__).resolve().parent
 ICON = ROOT / "assets" / "icon.ico"  # Windows window icon must be .ico, not .png
 
 
-def _server_alive() -> bool:
+def _healthz() -> dict | None:
     try:
         with urllib.request.urlopen(f"{URL}/healthz", timeout=1) as r:
-            return r.status == 200
+            if r.status != 200:
+                return None
+            return json.loads(r.read().decode("utf-8"))
     except Exception:
-        return False
+        return None
+
+
+def _server_alive() -> bool:
+    return _healthz() is not None
+
+
+def _clear_stems() -> None:
+    """Delete all cached stems/uploads via the running backend. Best-effort."""
+    try:
+        req = urllib.request.Request(f"{URL}/api/storage/clear", method="POST")
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception:
+        pass
+
+
+def _watch_gpu() -> None:
+    """Surface a background GPU-verification failure without blocking the window."""
+    for _ in range(240):  # ~60s: covers the one-time cold torch/CUDA init
+        h = _healthz()
+        gpu = h.get("gpu") if isinstance(h, dict) else None
+        if isinstance(gpu, dict) and gpu.get("ok") is not None:
+            if gpu.get("ok") is False:
+                _error_box("GPU not usable — separation will fail:\n\n" + (gpu.get("error") or "unknown error"))
+            return
+        time.sleep(0.25)
 
 
 def _icon_is_valid(path: Path) -> bool:
@@ -56,27 +84,25 @@ def main() -> None:
     if not _server_alive():
         import uvicorn
 
-        try:
-            from backend.gpu import verify_cuda  # fail fast with a clear dialog
-            verify_cuda()
-        except Exception as e:
-            _error_box(str(e))
-            return
-
+        # Start serving immediately; the backend no longer imports torch or verifies
+        # CUDA at import time, so this binds in ~1s. GPU verification runs in the
+        # background (see backend.main.lifespan / _watch_gpu below).
         config = uvicorn.Config("backend.main:app", host=HOST, port=PORT, log_level="warning")
         server = uvicorn.Server(config)
         threading.Thread(target=server.run, daemon=True).start()
 
-        # Wait for the server to come up.
-        for _ in range(120):  # ~30s max
+        for _ in range(200):  # ~20s max (comes up far faster now)
             if _server_alive():
                 break
-            time.sleep(0.25)
+            time.sleep(0.1)
         else:
-            _error_box("Backend did not start within 30 seconds.")
+            _error_box("Backend did not start in time.")
             if server:
                 server.should_exit = True
             return
+
+    # Watch for a background GPU-verification failure and warn (non-blocking).
+    threading.Thread(target=_watch_gpu, daemon=True).start()
 
     # Give Windows a stable app identity so the taskbar shows our icon, not pythonw's.
     try:
@@ -85,11 +111,38 @@ def main() -> None:
     except Exception:
         pass
 
-    webview.create_window(
+    window = webview.create_window(
         "Stem Practice", URL,
         width=1180, height=820, min_size=(900, 640),
         background_color="#101218",  # no white flash while the page loads
     )
+
+    # On close, ask whether to keep the separated stems. "No" wipes the cache so
+    # nothing lingers on disk between sessions. Returning None lets the close proceed.
+    def _on_closing(*_args, **_kwargs):
+        MB_YESNO, MB_ICONQUESTION = 0x04, 0x20
+        IDNO = 7
+        try:
+            import ctypes
+            res = ctypes.windll.user32.MessageBoxW(
+                0,
+                "Keep your separated stems for next time?\n\n"
+                "Yes — keep them cached on disk.\n"
+                "No — delete all cached stems now.",
+                "Stem Practice — closing",
+                MB_YESNO | MB_ICONQUESTION,
+            )
+            if res == IDNO:
+                _clear_stems()
+        except Exception:
+            pass
+        # return None -> allow the window to close
+
+    try:
+        window.events.closing += _on_closing
+    except Exception:
+        pass
+
     # Only pass the icon if it actually loads as a Windows icon — a bad icon throws
     # on pywebview's .NET GUI thread and would crash the whole app (window + backend).
     start_kwargs = {}

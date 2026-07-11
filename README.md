@@ -9,9 +9,18 @@ play along. For `.mp4`, the video plays muted while the separated stems provide 
 - Local file upload (`.wav` / `.mp3` / `.mp4`) **and YouTube URL input** → separation → synced web player
 - For YouTube/`.mp4`, the video plays muted with the chosen stems removed
 - **Auto key + chord detection**: overlay shows detected key and chord progression synchronized to playback
-- **Chord diagrams with inversions**: every detected chord displays with a dropdown showing all available voicings (inversions) from a verified chord database
+- **Chord diagrams**: each detected chord shows its basic shape; a compact **+ more** button expands the other voicings from a verified chord database
 - **Transpose/capo control**: shift displayed key and chords to match a chart in another position
 - **Pentatonic scale overlay**: toggleable full-neck scale diagram for the detected key
+- **Metronome**: defaults to the detected tempo, phase-locks its clicks to the song's beats, and
+  stays coupled to the speed slider — drag the slider and the BPM follows, or type a BPM and the
+  slider moves to match (`M` to toggle)
+- **Guitar tuner**: a **🎸 Tuner** button (top-right) pops up a chromatic tuner with a cents needle,
+  tune-up/down hint, and standard-tuning string guide. Pick any **audio input** (built-in mic or an
+  interface like an **HX Stomp**) from the device dropdown
+- **Vocal practice page** (🎤 top-right): sing the lead over the other stems — see below
+- **Stems ZIP export**: a **⬇ ZIP** button next to each stored song downloads all its stems
+  (plus the analysis/melody files) as one archive
 - **Chrome extension**: in-page stem removal directly on youtube.com
 
 ## Requirements
@@ -35,10 +44,11 @@ sm_120 / Blackwell), Demucs, and FastAPI.
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-shortcut.ps1
 ```
-Then double-click **Stem Practice** on your Desktop. A native window opens **and the backend starts**;
-close the window and the backend stops. Nothing runs in the background otherwise, and the status pill
-in the app header shows when the backend is up. The Chrome extension talks to the same backend while
-the window is open.
+Then double-click **Stem Practice** on your Desktop. The window opens **right away** — the backend
+serves immediately and the GPU is verified in the background (the header pill shows *Starting GPU… →
+Backend running*, or *GPU error* if the CUDA build is wrong). Close the window and the backend stops.
+**On close you're asked whether to keep your separated stems** — choose **No** to wipe the cache so
+nothing lingers on disk. The Chrome extension talks to the same backend while the window is open.
 
 **Alternatives:** double-click **`serve.bat`** (console window) / **`stop.bat`**, or run from a
 terminal:
@@ -72,6 +82,32 @@ The cookie file is gitignored (it's your login — keep it private). Cookies exp
 downloads start failing again, just re-export. (Alternatively set `YT_COOKIES_BROWSER` in
 [backend/config.py](backend/config.py) to read from a **closed** browser.)
 
+## Vocal practice (🎤)
+The **🎤 Vocal practice** button (top-right) opens a second page built for singing:
+
+- Pick any already-separated song (or load a new one) — it plays with the **lead vocal muted**,
+  so the backing stems are your karaoke track. Unmute "vocals (you)" in the mixer to hear the
+  guide vocal while learning.
+- The app extracts the **lead-vocal melody** with a neural pitch tracker (CREPE on the GPU, a few
+  seconds once per song, then cached) and shows it as a **scrolling piano roll** under the video.
+  **⬇ Vocal MIDI** downloads that melody as a `.mid` file; **⬇ Stems ZIP** grabs the audio.
+- Turn on the **🎙 Mic** (any input device — built-in mic or an audio interface), press play, and
+  sing: your pitch is drawn live over the reference notes, green when you're within 20¢, red when
+  you're off. **Use headphones** — with speakers the mic hears the song instead of you (the guide
+  vocal auto-mutes while you sing a take).
+- When you pause (or the song ends) you get a **grade**: per-phrase scores, the worst phrases with
+  one-click **practice loops** (or set your own **A/B loop**), and **coaching advice** from a
+  rule-based engine grounded in published voice-science research (flat sustains → breath support,
+  scooped onsets, register-transition trouble spots, and so on — citations shown in the app).
+- **Ignore octave** (on by default) grades you against the nearest octave, so you can sing in
+  whatever octave fits your voice. **Calibrate delay** runs a 3-click loopback test and stores your
+  input's latency per device; timing feedback (early/late entries) only activates once calibrated.
+- Takes are saved (summaries only) next to the song's stems, so your history survives restarts and
+  is wiped when you delete the song — the on-close "keep your stems?" prompt behaves exactly as before.
+
+The extracted melody is a *guide*, not ground truth — separated vocal stems can contain harmonies
+and ad-libs, and no pitch tracker is perfect.
+
 ## Chrome extension (in-page on YouTube)
 Separate + remove stems directly on the YouTube watch page — no separate tab.
 
@@ -87,10 +123,13 @@ Ads are detected and handed back to YouTube's audio automatically, then stems re
 
 ## Storage / cleanup
 Separated stems are cached on disk so replays are instant. You control deletion explicitly:
+- **On closing the desktop app**, a prompt asks whether to **keep** your stems; choosing **No**
+  clears the whole cache so nothing is left behind.
 - **In the extension**, closing the panel (✕ or toggling off) pops up **Delete / Keep** for that
   video. The panel can also be **minimized** (the `–` button) to stay out of the way.
 - **In the app**, the **Stored files** card lists everything cached with per-item **Delete** and a
-  **Clear all** button, so leftovers are easy to see and remove.
+  **Clear all** button (with a confirm). Deletes report if a file can't be removed because it's
+  locked by OneDrive/antivirus — close the player and retry if so.
 
 Cleanup is handled by `POST /api/discard/{id}`; the app uses `GET /api/storage` and
 `POST /api/storage/clear`.
@@ -101,7 +140,8 @@ Cleanup is handled by `POST /api/discard/{id}`; the app uses `GET /api/storage` 
   `POST /api/separate/{hash}` runs `python -m demucs -n htdemucs_6s --device cuda` and flattens the
   6 stems into `storage/stems/<hash>/`. `POST /api/analyze/{hash}` detects the song's key and chord
   progression using librosa's beat-synchronous CQT chroma with a bass-driven root prior, then caches
-  results to `analysis.json`. Stems, analysis, and the original media are served back to the player.
+  results (including the detected tempo and beat times used by the metronome) to `analysis.json`.
+  Stems, analysis, and the original media are served back to the player.
 - **Chord diagrams**: detected chord labels are looked up in a vendored chord-shape database
   (`static/chords-db.js`). For each chord, an "Inversions" button shows all available voicings on the
   fretboard, so you can learn different fingering positions up the neck. The database has been verified
@@ -114,8 +154,8 @@ Cleanup is handled by `POST /api/discard/{id}`; the app uses `GET /api/storage` 
 
 ## Project layout
 ```
-backend/     FastAPI app, GPU check, Demucs wrapper
-static/      index.html, app.js (Web Audio engine), styles.css
+backend/     FastAPI app, GPU check, Demucs wrapper, analysis, melody extraction, ZIP export
+static/      index.html + app.js (guitar page), vocal.html + vocal*.js (vocal page), styles.css
 storage/     uploads/ and stems/<hash>/  (generated, gitignore-able)
 setup.ps1    one-time toolchain + venv install
 ```
@@ -124,4 +164,7 @@ setup.ps1    one-time toolchain + venv install
 - Everything is **local**; no cloud, no accounts. For personal practice use only.
 - `htdemucs_6s` stems: vocals, guitar, piano, bass, drums, other.
 - Chord detection and diagrams come from verified, real-world chord databases — no AI-generated shapes.
-- Not yet implemented: loop/section-repeat controls, background job queue.
+- Vocal grading is client-side and deterministic (no LLM); the coaching rules cite their sources
+  (Titze, Sundberg, Hutchins & Peretz, Prame, and others) right in the UI.
+- Loop/section-repeat exists on the vocal page (A/B + per-phrase loops); the guitar page doesn't
+  have it yet. No background job queue.

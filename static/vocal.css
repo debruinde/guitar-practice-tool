@@ -1,0 +1,93 @@
+/* Vocal-practice page styles — layered on top of styles.css (same variables). */
+
+.btn-small { padding: 6px 11px; font-size: 0.82rem; }
+
+/* ---------- Library (cached songs) ---------- */
+.lib-practice {
+  background: var(--accent); border: 1px solid var(--accent); color: #06121f;
+  border-radius: 7px; padding: 5px 12px; cursor: pointer; font-size: 0.8rem; font-weight: 650;
+  white-space: nowrap;
+}
+.lib-practice:hover { filter: brightness(1.06); }
+
+/* ---------- Piano roll ---------- */
+.roll-wrap { margin: 6px 0 14px; }
+#roll {
+  display: block; width: 100%; height: 240px;
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: 11px;
+}
+.roll-legend { display: flex; gap: 14px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.roll-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+.roll-legend .dot-g  { background: #38d39f; }
+.roll-legend .dot-g2 { background: #2aa87f; }
+.roll-legend .dot-a  { background: #ffb74d; }
+.roll-legend .dot-r  { background: #ff6b6b; }
+.roll-note { margin-left: auto; }
+.roll-empty { padding: 14px 0; }
+
+/* ---------- Mic row ---------- */
+.mic-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding-top: 14px; border-top: 1px solid var(--border); margin-bottom: 6px;
+}
+.mic-label { color: var(--muted); font-size: 0.85rem; }
+.mic-device {
+  flex: 1; min-width: 160px; max-width: 320px;
+  background: var(--card-2); border: 1px solid var(--border); color: var(--text);
+  border-radius: 8px; padding: 8px 10px; font-size: 0.9rem;
+}
+.mic-read {
+  min-width: 110px; text-align: center; font-variant-numeric: tabular-nums;
+  font-weight: 700; color: var(--text);
+  background: var(--card-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
+}
+.mic-read.in-tune { color: var(--accent-2); border-color: var(--accent-2); }
+.mic-check { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.mic-check input { accent-color: var(--accent-2); }
+.mic-hint { margin: 4px 0 12px; }
+#mic-btn.active { background: var(--accent-2); border-color: var(--accent-2); color: #042a20; }
+
+/* ---------- Results ---------- */
+.grade-badge {
+  font-size: 1.5rem; font-weight: 800; letter-spacing: 0.5px;
+  background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
+  padding: 6px 16px; color: var(--accent-2); font-variant-numeric: tabular-nums;
+}
+.sub-title { margin: 20px 0 10px; font-size: 0.92rem; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+
+.phrase-list { display: flex; flex-direction: column; gap: 6px; }
+.phrase-row {
+  display: grid; grid-template-columns: 92px 1fr 52px auto; align-items: center; gap: 12px;
+  background: var(--card-2); border: 1px solid var(--border); border-radius: 9px; padding: 8px 12px;
+}
+.phrase-row.worst { border-color: var(--danger); }
+.phrase-when { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.phrase-bar { height: 8px; border-radius: 5px; background: var(--bg-2); overflow: hidden; }
+.phrase-bar > i { display: block; height: 100%; border-radius: 5px; background: var(--accent-2); }
+.phrase-row.worst .phrase-bar > i { background: var(--danger); }
+.phrase-score { text-align: right; font-variant-numeric: tabular-nums; font-weight: 650; font-size: 0.88rem; }
+.phrase-loop {
+  background: transparent; border: 1px solid var(--border); color: var(--accent);
+  border-radius: 7px; padding: 4px 10px; cursor: pointer; font-size: 0.78rem; white-space: nowrap;
+}
+.phrase-loop:hover { border-color: var(--accent); }
+
+.advice-list { display: flex; flex-direction: column; gap: 10px; }
+.advice {
+  background: var(--card-2); border: 1px solid var(--border); border-left: 3px solid var(--accent);
+  border-radius: 9px; padding: 12px 14px;
+}
+.advice-title { font-weight: 700; margin-bottom: 4px; }
+.advice-msg { color: var(--text); font-size: 0.92rem; line-height: 1.45; }
+.advice .cite { color: var(--muted-2); font-size: 0.76rem; margin-top: 6px; }
+.advice-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.advice-empty { color: var(--muted); font-size: 0.9rem; }
+
+.scoring-note { margin-top: 18px; }
+.scoring-note summary { cursor: pointer; }
+.scoring-note p { margin: 8px 0 0; line-height: 1.5; }
+.scoring-note .cite { color: var(--muted-2); font-size: 0.76rem; }
+
+.takes-history { display: flex; flex-direction: column; gap: 4px; }
+.take-row { display: flex; gap: 14px; font-variant-numeric: tabular-nums; }
+.take-row b { color: var(--text); min-width: 64px; }

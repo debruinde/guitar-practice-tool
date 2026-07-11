@@ -16,6 +16,11 @@
 
 * { box-sizing: border-box; }
 
+/* The `hidden` attribute must always win. Author rules that set `display` (e.g.
+   .chord-voicings-panel, .modal, .overlay) otherwise beat the UA [hidden] rule and
+   leak through — so enforce it globally. */
+[hidden] { display: none !important; }
+
 html, body { height: 100%; }
 body {
   margin: 0;
@@ -165,6 +170,98 @@ main {
 .speed { flex: 1; accent-color: var(--accent-2); }
 .speed-val { color: var(--text); font-size: 0.9rem; min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
 
+/* ---------- Metronome ---------- */
+.metro-row {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin-bottom: 18px; padding-top: 14px; border-top: 1px solid var(--border);
+}
+.btn-metro { min-width: 92px; }
+.metro-beat {
+  width: 16px; height: 16px; border-radius: 50%;
+  background: var(--card-2); border: 1px solid var(--border); flex: none;
+  transition: transform .04s;
+}
+.metro-beat.hit { background: var(--accent); border-color: var(--accent); }
+.metro-beat.hit.accent { background: var(--accent-2); border-color: var(--accent-2); transform: scale(1.25); }
+.metro-field {
+  display: flex; align-items: center; gap: 6px;
+  color: var(--muted); font-size: 0.82rem;
+}
+.metro-num, .metro-select {
+  background: var(--card-2); border: 1px solid var(--border); color: var(--text);
+  border-radius: 7px; padding: 6px 8px; font-size: 0.9rem; font-variant-numeric: tabular-nums;
+}
+.metro-num { width: 66px; }
+.metro-num::-webkit-inner-spin-button { opacity: 1; }
+.metro-field-vol { gap: 6px; }
+.metro-vol { width: 84px; accent-color: var(--accent-2); }
+.metro-hint { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+/* ---------- Header right (tuner button + status) ---------- */
+.appbar-right { display: flex; align-items: center; gap: 12px; }
+.btn-tuner { padding: 8px 13px; font-size: 0.88rem; }
+
+/* ---------- Modal (tuner) ---------- */
+.modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal[hidden] { display: none; }   /* author display:flex would otherwise beat the UA [hidden] rule */
+.modal-backdrop { position: absolute; inset: 0; background: rgba(6, 8, 12, 0.66); backdrop-filter: blur(3px); }
+.modal-card {
+  position: relative; z-index: 1; width: 100%; max-width: 520px;
+  background: linear-gradient(180deg, var(--card), var(--bg-2));
+  border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 22px;
+}
+.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.modal-title { margin: 0; font-size: 1.1rem; font-weight: 700; }
+.modal-x {
+  border: 1px solid var(--border); background: var(--card-2); color: var(--muted);
+  border-radius: 8px; width: 34px; height: 34px; cursor: pointer; font-size: 0.95rem;
+}
+.modal-x:hover { border-color: var(--danger); color: var(--danger); }
+
+/* ---------- Tuner ---------- */
+.tuner-device-row { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.tuner-device-label { color: var(--muted); font-size: 0.85rem; }
+.tuner-device {
+  flex: 1; background: var(--card-2); border: 1px solid var(--border); color: var(--text);
+  border-radius: 8px; padding: 8px 10px; font-size: 0.9rem;
+}
+.tuner-body { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.tuner-note-wrap { display: flex; align-items: center; gap: 18px; }
+.tuner-dir { font-size: 1.6rem; color: var(--muted-2); transition: color .1s, opacity .1s; opacity: 0.35; }
+.tuner-dir.lit { color: var(--accent); opacity: 1; }
+.tuner-note {
+  font-size: 4rem; font-weight: 800; line-height: 1; letter-spacing: 1px;
+  color: var(--text); font-variant-numeric: tabular-nums; min-width: 3ch; text-align: center;
+}
+.tuner-note.in-tune { color: var(--accent-2); text-shadow: 0 0 22px rgba(56, 211, 159, 0.4); }
+.tuner-cents-read { color: var(--muted); font-size: 0.95rem; font-variant-numeric: tabular-nums; min-height: 1.2em; }
+.tuner-cents-read.in-tune { color: var(--accent-2); font-weight: 650; }
+.tuner-meter { width: 100%; max-width: 460px; }
+.tuner-ticks { position: relative; height: 8px; }
+.tuner-bar {
+  position: relative; height: 30px; border-radius: 8px;
+  background: var(--card-2); border: 1px solid var(--border); overflow: hidden;
+}
+.tuner-center { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent-2); opacity: 0.5; }
+.tuner-needle {
+  position: absolute; top: 3px; bottom: 3px; left: 50%; width: 4px; margin-left: -2px;
+  border-radius: 3px; background: var(--accent); transition: left .06s linear, background .1s;
+}
+.tuner-needle.in-tune { background: var(--accent-2); box-shadow: 0 0 0 3px rgba(56, 211, 159, 0.25); }
+.tuner-scale { display: flex; justify-content: space-between; margin-top: 6px; color: var(--muted); font-size: 0.75rem; }
+.tuner-strings { display: flex; gap: 10px; }
+.tuner-string {
+  width: 42px; height: 42px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--card-2); border: 1px solid var(--border); color: var(--muted);
+  font-weight: 700; font-size: 0.95rem; transition: background .1s, border-color .1s, color .1s;
+}
+.tuner-string.active { background: var(--accent); border-color: var(--accent); color: #06121f; }
+.tuner-string.in-tune { background: var(--accent-2); border-color: var(--accent-2); color: #042a20; }
+.tuner-hint { text-align: center; max-width: 420px; }
+.tuner-status { margin-top: 14px; color: var(--danger); font-size: 0.85rem; text-align: center; }
+
 .mixer { display: flex; flex-direction: column; gap: 10px; }
 .stem {
   display: grid; grid-template-columns: 92px 60px 60px 1fr 46px; align-items: center; gap: 12px;
@@ -255,10 +352,10 @@ main {
 .fb-fretnum { fill: var(--muted-2); font-size: 9px; font-family: system-ui, sans-serif; }
 
 /* ---------- Chord diagrams ---------- */
-.chords-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.chords-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; align-items: flex-start; }
 .chord-diagram {
-  width: 88px; height: auto; background: var(--card-2); border: 1px solid var(--border);
-  border-radius: 10px; padding: 6px;
+  width: 72px; height: auto; background: var(--card-2); border: 1px solid var(--border);
+  border-radius: 9px; padding: 5px;
 }
 .cd-line { stroke: #6b7280; }
 .cd-dot { fill: var(--accent); }
@@ -269,10 +366,23 @@ main {
 .chords-empty { color: var(--muted-2); font-size: 0.9rem; }
 
 /* ---------- Chord voicings dropdown ---------- */
-.chord-card { display: flex; flex-direction: column; gap: 8px; align-items: center; }
-.chord-diagram-wrap { }
+.chord-card { display: flex; flex-direction: column; gap: 5px; align-items: center; }
 .chord-dropdown { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }
-.btn-small { padding: 6px 10px; font-size: 0.78rem; }
-.btn-small.active { border-color: var(--accent); color: var(--accent); }
+.btn-voicings {
+  border: 1px solid var(--border); background: transparent; color: var(--muted);
+  border-radius: 7px; padding: 4px 8px; font-size: 0.72rem; font-weight: 600; cursor: pointer;
+  white-space: nowrap;
+}
+.btn-voicings:hover { border-color: var(--accent); color: var(--text); }
+.btn-voicings.active { border-color: var(--accent); color: var(--accent); }
 .chord-voicings-panel { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding: 8px; background: var(--bg-2); border-radius: 8px; }
 .chord-shapes-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+
+/* ---------- Stems ZIP export + page nav links ---------- */
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+.storage-item .si-zip {
+  background: transparent; border: 1px solid var(--border); color: var(--accent-2);
+  border-radius: 7px; padding: 5px 10px; cursor: pointer; font-size: 0.8rem; white-space: nowrap;
+}
+.storage-item .si-zip:hover { border-color: var(--accent-2); }
+.storage-item .si-zip:disabled { opacity: 0.6; cursor: default; }

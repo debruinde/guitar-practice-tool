@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vocal Practice — Stem Practice</title>
+  <link rel="icon" href="/assets/icon.png" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/vocal.css" />
+</head>
+<body>
+  <header class="appbar">
+    <div class="brand">
+      <img class="brand-mark" src="/assets/icon.png" alt="" />
+      <div class="brand-text">
+        <span class="brand-title">Vocal Practice</span>
+        <span class="brand-sub">Sing the lead — live pitch, grading, coaching</span>
+      </div>
+    </div>
+    <div class="appbar-right">
+      <a class="btn" href="/" title="Back to the guitar practice player">🎸 Guitar practice</a>
+      <div class="status-pill" id="status-pill"><span class="dot"></span><span id="status-pill-text">Connecting…</span></div>
+    </div>
+  </header>
+
+  <main>
+    <!-- SOURCE -->
+    <section class="card" id="source-card">
+      <h2 class="card-title">Pick a song</h2>
+      <div id="library" class="storage-list"></div>
+      <div class="divider"><span>or load a new one</span></div>
+      <div class="yt-row">
+        <input id="yt-url" class="yt-url" type="text" placeholder="Paste a YouTube URL…" />
+        <button id="yt-btn" class="btn btn-primary">Load</button>
+      </div>
+      <div class="divider"><span>or</span></div>
+      <label class="filedrop" id="filedrop">
+        <input type="file" id="file-input" accept=".wav,.mp3,.mp4" hidden />
+        <span class="filedrop-icon">⬆</span>
+        <span id="filedrop-label">Drop a .wav, .mp3, or .mp4 file — or click to browse</span>
+      </label>
+      <div id="status" class="status" hidden></div>
+    </section>
+
+    <!-- PRACTICE -->
+    <section class="card" id="practice-panel" hidden>
+      <div class="card-head">
+        <h2 class="card-title" id="practice-title">Practice</h2>
+        <div class="card-head-right">
+          <span class="muted small" id="song-info"></span>
+          <button id="dl-midi" class="btn btn-small" title="Download the extracted lead vocal as MIDI" hidden>⬇ Vocal MIDI</button>
+          <button id="dl-zip" class="btn btn-small" title="Download all stems as a ZIP">⬇ Stems ZIP</button>
+        </div>
+      </div>
+
+      <div id="video-wrap" hidden>
+        <video id="video" muted playsinline></video>
+      </div>
+
+      <!-- Piano roll: reference melody bars + your live pitch trace -->
+      <div class="roll-wrap" id="roll-wrap">
+        <canvas id="roll"></canvas>
+        <div class="roll-legend muted small">
+          <span><i class="dot-g"></i> ≤20¢</span>
+          <span><i class="dot-g2"></i> ≤50¢</span>
+          <span><i class="dot-a"></i> ≤100¢</span>
+          <span><i class="dot-r"></i> off</span>
+          <span class="roll-note" id="roll-note">Auto-extracted melody — treat it as a guide, not ground truth.</span>
+        </div>
+      </div>
+      <div class="roll-empty muted" id="roll-empty" hidden>
+        No vocal melody detected in this song — playback still works, but grading is disabled.
+      </div>
+
+      <div class="transport">
+        <button id="play-btn" class="btn btn-play" disabled>▶ Play</button>
+        <span id="time" class="time">0:00 / 0:00</span>
+        <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" disabled />
+        <button id="loop-a" class="btn btn-small" title="Set loop start at the playhead">A</button>
+        <button id="loop-b" class="btn btn-small" title="Set loop end at the playhead and start looping">B</button>
+        <button id="loop-x" class="btn btn-small" title="Clear the loop" disabled>✕</button>
+        <span class="muted small" id="loop-read"></span>
+      </div>
+
+      <!-- Mic -->
+      <div class="mic-row">
+        <label class="mic-label" for="mic-device">Input</label>
+        <select id="mic-device" class="mic-device"></select>
+        <button id="mic-btn" class="btn">🎙 Mic on</button>
+        <span class="mic-read" id="mic-read">—</span>
+        <button id="cal-btn" class="btn btn-small" title="Measure your input's delay with a click test (needs the mic to hear the speakers once)" disabled>Calibrate delay</button>
+        <span class="muted small" id="cal-read">not calibrated</span>
+        <label class="mic-check muted small" title="Grade the nearest octave — sing in whatever octave fits your voice">
+          <input type="checkbox" id="fold-oct" checked /> Ignore octave
+        </label>
+        <button id="trace-clear" class="btn btn-small" title="Clear the recorded trace and start fresh">Reset trace</button>
+      </div>
+      <p class="muted small mic-hint" id="mic-hint">
+        Use headphones — with speakers the mic hears the song, not you. The guide vocal mutes itself while you sing a take.
+      </p>
+      <div id="mic-status" class="status error" hidden></div>
+
+      <p class="muted small kbd-hint">
+        Shortcuts: <b>Space</b> play/pause · <b>0</b> restart · <b>←/→</b> skip 5s · <b>M</b> mic on/off
+      </p>
+
+      <div id="mixer" class="mixer"></div>
+    </section>
+
+    <!-- RESULTS -->
+    <section class="card" id="results-card" hidden>
+      <div class="card-head">
+        <h2 class="card-title">Your take</h2>
+        <div class="grade-badge" id="grade-badge">—</div>
+      </div>
+      <p class="muted" id="grade-summary"></p>
+
+      <h3 class="sub-title">Phrases</h3>
+      <div id="phrase-list" class="phrase-list"></div>
+
+      <h3 class="sub-title">Coach</h3>
+      <div id="advice-list" class="advice-list"></div>
+
+      <details class="scoring-note muted small">
+        <summary>How scoring works</summary>
+        <p>
+          Your pitch is sampled ~60×/s and compared to the extracted melody. A note counts as
+          <b>hit</b> when you voice at least half of it within ±50 cents — the standard note-accuracy
+          criterion in singing research. Full credit is given inside ±20 cents, the approximate
+          perceptual "in tune" limit; credit fades to zero at 100 cents. Normal vibrato
+          (~5.5–7.5&nbsp;Hz) is detected and never penalized as instability.
+        </p>
+        <p class="cite">
+          Hutchins &amp; Peretz 2012, <i>J. Exp. Psychol. Gen.</i> 141:76–97 ·
+          Dalla Bella, Giguère &amp; Peretz 2007, <i>JASA</i> 121:1182–1189 ·
+          Vurma &amp; Ross 2006, <i>Music Perception</i> 23:331–344 ·
+          Prame 1994, <i>JASA</i> 96:1979–1984
+        </p>
+      </details>
+
+      <h3 class="sub-title">Previous takes</h3>
+      <div id="takes-history" class="takes-history muted small"></div>
+    </section>
+  </main>
+
+  <script src="/vocal-grade.js"></script>
+  <script src="/vocal-roll.js"></script>
+  <script src="/vocal.js"></script>
+</body>
+</html>

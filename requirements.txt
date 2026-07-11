@@ -10,3 +10,7 @@ soundfile
 librosa
 yt-dlp
 pywebview
+# Vocal practice (Phase 6): lead-vocal melody extraction + MIDI export.
+# torchcrepe>=0.0.24 is required for torch>=2.6 (weights_only torch.load default).
+torchcrepe>=0.0.24
+mido

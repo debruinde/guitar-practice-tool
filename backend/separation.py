@@ -17,9 +17,12 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-import torch
 
 from . import config
+
+# NOTE: torch is imported lazily (inside _decode/separate) so the web UI can start
+# serving immediately — importing torch + initializing CUDA is the slowest part of
+# startup, and it isn't needed until the first separation actually runs.
 
 
 def compute_hash(data: bytes) -> str:
@@ -95,8 +98,10 @@ def _get_model():
     return model
 
 
-def _decode(input_path: Path) -> torch.Tensor:
+def _decode(input_path: Path) -> "torch.Tensor":
     """Decode any supported input to a float32 tensor [channels, samples] @ 44.1k stereo."""
+    import torch
+
     ffmpeg = config.find_ffmpeg()
     cmd = [
         ffmpeg, "-nostdin", "-loglevel", "error",
@@ -123,6 +128,7 @@ def separate(input_path: Path, file_hash: str, original_name: str, has_video: bo
     out_dir = stem_dir(file_hash)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    import torch
     from demucs.apply import apply_model
 
     wav = _decode(input_path)

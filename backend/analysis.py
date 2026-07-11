@@ -27,6 +27,10 @@ from . import config, separation
 SR = 22050
 HOP = 512
 
+# Bump when the beat-tracking method changes so older cached analyses recompute.
+# v2: beats tracked on the FULL stem mix (drums included), not the harmonic mix.
+BEATS_VERSION = 2
+
 PITCHES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 FLAT_PITCHES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
 # Tonic pitch-classes whose key is conventionally spelled with flats.
@@ -119,6 +123,37 @@ def _load_harmonic(file_hash: str) -> tuple[np.ndarray, np.ndarray]:
     return mix, bass
 
 
+def _load_full_mono(file_hash: str) -> np.ndarray:
+    """Sum ALL separated stems to mono @ SR — approximates the original mix.
+
+    Beat tracking needs drums: the harmonic chroma mix has them removed, and
+    beat_track on a drumless signal locks to a noisy, irregular grid (wrong phase).
+    Summing every stem back gives clean percussive onsets, so the beats line up with
+    the song and the metronome can phase-lock exactly.
+    """
+    import librosa
+
+    d = separation.stem_dir(file_hash)
+    available = separation.load_meta(file_hash).get("stems", [])
+    total: np.ndarray | None = None
+    for name in available:
+        p = d / f"{name}.wav"
+        if not p.exists():
+            continue
+        y, sr = sf.read(str(p), dtype="float32", always_2d=True)
+        y = y.mean(axis=1)
+        if sr != SR:
+            y = librosa.resample(y, orig_sr=sr, target_sr=SR)
+        if total is None:
+            total = y
+        elif len(y) == len(total):
+            total = total + y
+        else:
+            m = max(len(total), len(y))
+            total = np.pad(total, (0, m - len(total))) + np.pad(y, (0, m - len(y)))
+    return total if total is not None else np.zeros(1, dtype=np.float32)
+
+
 def _chord_templates() -> tuple[np.ndarray, list[tuple[int, str, str]]]:
     """Build the (C, 12) normalized template matrix + a parallel chord list."""
     templates, chords = [], []
@@ -205,7 +240,11 @@ def _segment_rms(sig: np.ndarray, t0: float, t1: float) -> float:
 def analyze(file_hash: str) -> dict:
     """Detect key + chord progression for a separated source (cached)."""
     if is_analyzed(file_hash):
-        return load_analysis(file_hash)
+        cached = load_analysis(file_hash)
+        # Recompute when the beats are stale (older method / missing) as long as the
+        # stems are still around; otherwise just return whatever we have.
+        if cached.get("beats_version") == BEATS_VERSION or not separation.is_cached(file_hash):
+            return cached
     if not separation.is_cached(file_hash):
         raise RuntimeError("Source is not separated yet.")
 
@@ -223,7 +262,10 @@ def analyze(file_hash: str) -> dict:
     bass_chroma = librosa.feature.chroma_cqt(y=bass, sr=SR, hop_length=HOP, tuning=tuning)
     n_frames = chroma.shape[1]
 
-    tempo_arr, beats = librosa.beat.beat_track(y=mix, sr=SR, hop_length=HOP)
+    # Beats/tempo come from the FULL mix (drums included) so they lock to the song;
+    # the drumless harmonic `mix` above is only for the chroma/chord work.
+    beat_sig = _load_full_mono(file_hash)
+    tempo_arr, beats = librosa.beat.beat_track(y=beat_sig, sr=SR, hop_length=HOP)
     tempo = float(np.atleast_1d(tempo_arr)[0])
     beat_times = librosa.frames_to_time(beats, sr=SR, hop_length=HOP)
 
@@ -342,6 +384,10 @@ def analyze(file_hash: str) -> dict:
         "tempo": round(tempo, 1),
         "tuning": round(tuning, 3),
         "duration": round(duration, 3),
+        # Beat onsets (seconds, at original speed) so the UI metronome can phase-lock
+        # its clicks to the song's own beat grid rather than free-run.
+        "beats": [round(float(t), 3) for t in beat_times],
+        "beats_version": BEATS_VERSION,
         "chords": chords,
         "unique_chords": unique,
     }

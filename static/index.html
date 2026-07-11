@@ -16,7 +16,11 @@
         <span class="brand-sub">Separate songs into stems and play along</span>
       </div>
     </div>
-    <div class="status-pill" id="status-pill"><span class="dot"></span><span id="status-pill-text">Connecting…</span></div>
+    <div class="appbar-right">
+      <a class="btn" href="/vocal.html" title="Sing along with the lead vocal muted">🎤 Vocal practice</a>
+      <button id="tuner-open" class="btn btn-tuner" title="Open the tuner">🎸 Tuner</button>
+      <div class="status-pill" id="status-pill"><span class="dot"></span><span id="status-pill-text">Connecting…</span></div>
+    </div>
   </header>
 
   <main>
@@ -62,7 +66,7 @@
       </div>
 
       <p class="muted small kbd-hint">
-        Shortcuts: <b>Space</b> play/pause · <b>0</b> restart · <b>←/→</b> skip 5s · <b>↑/↓</b> volume · <b>S</b> scale · <b>F</b> fullscreen
+        Shortcuts: <b>Space</b> play/pause · <b>0</b> restart · <b>←/→</b> skip 5s · <b>↑/↓</b> volume · <b>S</b> scale · <b>M</b> metronome · <b>F</b> fullscreen
       </p>
 
       <div class="speed-row">
@@ -75,6 +79,26 @@
         <span class="speed-label">Volume</span>
         <input id="volume" class="speed" type="range" min="0" max="1.5" step="0.01" value="1" />
         <span id="volume-val" class="speed-val">100%</span>
+      </div>
+
+      <!-- Metronome: BPM tracks the detected tempo × the speed slider -->
+      <div class="metro-row">
+        <span class="speed-label">Metro</span>
+        <button id="metro-toggle" class="btn btn-metro" title="Start/stop metronome (m)">▶ Start</button>
+        <span class="metro-beat" id="metro-beat" aria-hidden="true"></span>
+        <label class="metro-field">BPM
+          <input id="metro-bpm" class="metro-num" type="number" min="30" max="300" step="1" />
+        </label>
+        <label class="metro-field">Beats/bar
+          <select id="metro-sig" class="metro-select">
+            <option>1</option><option>2</option><option>3</option>
+            <option selected>4</option><option>5</option><option>6</option><option>7</option>
+          </select>
+        </label>
+        <label class="metro-field metro-field-vol" title="Click volume">🔊
+          <input id="metro-vol" class="metro-vol" type="range" min="0" max="1" step="0.01" value="0.7" />
+        </label>
+        <span class="muted small metro-hint" id="metro-hint"></span>
       </div>
 
       <div id="mixer" class="mixer"></div>
@@ -104,6 +128,43 @@
       <div id="storage-list" class="storage-list"></div>
     </section>
   </main>
+
+  <!-- TUNER (opened from the header button; pops over the app) -->
+  <div id="tuner-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-tuner-close></div>
+    <div class="modal-card tuner-card" role="dialog" aria-modal="true" aria-label="Guitar tuner">
+      <div class="modal-head">
+        <h2 class="modal-title">🎸 Tuner</h2>
+        <button class="modal-x" id="tuner-close" data-tuner-close aria-label="Close tuner">✕</button>
+      </div>
+
+      <div class="tuner-device-row">
+        <label class="tuner-device-label" for="tuner-device">Input</label>
+        <select id="tuner-device" class="tuner-device"></select>
+      </div>
+
+      <div class="tuner-body">
+        <div class="tuner-note-wrap">
+          <span class="tuner-dir tuner-dir-flat" id="tuner-dir-flat">♭</span>
+          <span class="tuner-note" id="tuner-note">—</span>
+          <span class="tuner-dir tuner-dir-sharp" id="tuner-dir-sharp">♯</span>
+        </div>
+        <div class="tuner-cents-read" id="tuner-cents">—</div>
+        <div class="tuner-meter">
+          <div class="tuner-ticks" id="tuner-ticks"></div>
+          <div class="tuner-bar">
+            <div class="tuner-center"></div>
+            <div class="tuner-needle" id="tuner-needle"></div>
+          </div>
+          <div class="tuner-scale"><span>−50¢</span><span>0</span><span>+50¢</span></div>
+        </div>
+        <div class="tuner-strings" id="tuner-strings"></div>
+        <p class="muted small tuner-hint" id="tuner-hint">Play one string. Pick your interface (e.g. HX Stomp) above if it isn't the default input.</p>
+      </div>
+
+      <div id="tuner-status" class="tuner-status" hidden></div>
+    </div>
+  </div>
 
   <script src="/chords-db.js"></script>
   <script src="/fretboard.js"></script>
