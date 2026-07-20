@@ -37,11 +37,19 @@ any stem removed (e.g. mute the guitar to play along).
   (voicings/inversions, theory), seeded with the song's detected key + chords as context
 - **Vocal practice page** (Phase 6): a second page at `/vocal.html` (header link from the guitar
   page; guitar page untouched otherwise). Loads any separated song (cached library, YouTube, or
-  upload), plays the stems with the **lead vocal muted by default** (that's the part you sing),
-  and shows a scrolling **piano roll** of the auto-extracted lead-vocal melody under the video.
-  Live **mic pitch tracking** (same `getUserMedia` + autocorrelation pattern as the tuner, with the
-  device picker for interfaces like the HX Stomp) draws your pitch trace over the reference bars,
-  colored by cents error. **Loop A/B** for phrase practice; `M` toggles the mic.
+  upload), plays the stems through a normal mixer (mute/solo/volume per stem, same as the guitar
+  page, all on by default) and shows a scrolling **piano roll** of the auto-extracted lead-vocal
+  melody under the video. The mixer carries **two distinct vocal tracks**: "vocals (song)" is the
+  recorded lead vocal stem — a plain mixer channel like any other, on by default, mute or turn it
+  down to practice without the guide; "your mic (live)" is your own voice, routed live from the
+  input straight to the output with its own mute/volume, **off by default** because most audio
+  interfaces (e.g. an HX Stomp) already provide zero-latency hardware monitoring, and layering the
+  app's own (inherently higher-latency, software) monitor on top produces an audible delayed echo —
+  it's meant for a plain mic + headphones setup with no monitoring of its own. Live **mic pitch
+  tracking** (same `getUserMedia` + autocorrelation pattern as the tuner, with the device picker for
+  interfaces like the HX Stomp) draws your pitch trace over the reference bars, colored by cents
+  error — this tap is independent of the live-mic mixer channel, so grading is unaffected by
+  whether you're monitoring yourself. **Loop A/B** for phrase practice; `M` toggles the mic.
 - **Take grading + coaching** (Phase 6): after each take (pause or song end) the page grades
   per-note accuracy (±50¢ hit criterion, full credit ≤20¢), rolls notes up into phrases, shows the
   worst phrases with one-click practice loops, and runs a **deterministic rule engine** (no LLM)
@@ -149,9 +157,13 @@ any stem removed (e.g. mute the guitar to play along).
   distribution/sharing features.
 - The extracted vocal melody is a **guide, not ground truth** (Demucs vocal stems can contain
   harmonies/ad-libs, and CREPE can follow them) — the UI says so. Grading needs headphones: with
-  speakers the mic hears the song, so the guide vocal force-mutes during takes and the singer is
-  told to use headphones. Timing feedback only activates after the click calibration, because an
-  uncalibrated input's hardware delay is indistinguishable from singing late.
+  speakers, the mic picks up the backing track, corrupting the take — the guide-vocal mute and the
+  live mic monitor are both plain manual mixer controls (no automatic muting), and the singer is
+  told to use headphones and mute the guide vocal before a graded take. The live mic monitor
+  defaults off for the same latency reason it can cause an echo (see above) — enabling it doesn't
+  affect the separate pitch-detection tap grading reads from, only what you hear. Timing feedback
+  only activates after the click calibration, because an uncalibrated input's hardware delay is
+  indistinguishable from singing late.
 
 ## Working style
 - Start in **plan mode**; confirm approach before writing code.

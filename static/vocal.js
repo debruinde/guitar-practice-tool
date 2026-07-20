@@ -55,6 +55,24 @@ const masterGain = ctx.createGain();
 masterGain.connect(ctx.destination);
 const currentSpeed = 1;   // kept for clock-math parity with app.js
 
+// Live mic monitor: a second "vocal track" — your own voice, routed straight to
+// the output so you can hear it through the app. Off by default: if your input
+// already has its own zero-latency hardware monitoring (audio interfaces like an
+// HX Stomp usually do), this would add a second, audibly delayed copy on top of
+// it. Turn it on only for a plain mic + headphones setup with no monitoring of
+// its own. Gain is silent whenever the mic itself is off.
+const monitorGain = ctx.createGain();
+monitorGain.gain.value = 0;
+monitorGain.connect(masterGain);
+let micMonitorOn = false;
+let micMonitorVolume = 0.8;
+let micRowEl = null;   // the mixer row for the live mic, rebuilt with the stems
+
+function applyMicMonitor() {
+  monitorGain.gain.setTargetAtTime(mic.on && micMonitorOn ? micMonitorVolume : 0, ctx.currentTime, 0.01);
+  if (micRowEl) micRowEl.classList.toggle("dimmed", !(mic.on && micMonitorOn));
+}
+
 let stems = [];
 let duration = 0;
 let isPlaying = false;
@@ -109,9 +127,9 @@ const noteName = (m) => NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) -
 const anySolo = () => stems.some((s) => s.solo);
 
 function effectiveGain(s) {
-  // Bleed defense: while you're singing a take, the guide vocal is force-muted
-  // so the mic (or open-back headphones) can't feed it back into the grade.
-  if (s.name === "vocals" && mic.on && isPlaying) return 0;
+  // Every stem — including the guide vocal — is a plain mute/solo/volume mixer
+  // channel, same as the guitar page. Mute it yourself before recording a take
+  // you want graded cleanly (see the headphones hint above the mixer).
   const muteBySolo = anySolo() && !s.solo;
   return s.muted || muteBySolo ? 0 : s.volume;
 }
@@ -205,8 +223,9 @@ async function loadStems(meta) {
       const audio = await ctx.decodeAudioData(buf);
       const gain = ctx.createGain();
       gain.connect(masterGain);
-      // The lead vocal starts muted: that's the part *you* sing.
-      return { name, buffer: audio, gain, source: null, muted: name === "vocals", solo: false, volume: 1 };
+      // Every stem, including the recorded lead vocal, starts on — same as the
+      // guitar page. Mute or turn down "vocals" in the mixer to sing without it.
+      return { name, buffer: audio, gain, source: null, muted: false, solo: false, volume: 1 };
     })
   );
   stems = loaded;
@@ -234,7 +253,7 @@ function buildMixer() {
 
     const name = document.createElement("div");
     name.className = "name";
-    name.textContent = s.name === "vocals" ? "vocals (you)" : s.name;
+    name.textContent = s.name === "vocals" ? "vocals (song)" : s.name;
 
     const mute = document.createElement("button");
     mute.className = "toggle mute" + (s.muted ? " active" : "");
@@ -262,7 +281,48 @@ function buildMixer() {
     s.el = row;
     mixerEl.appendChild(row);
   }
+  buildMicMixerRow();
   applyGains();
+  applyMicMonitor();
+}
+
+// A second "vocal track" alongside the song's own — your live mic, mixed straight
+// to the output. Laid out identically to the stem rows above (mute + volume); no
+// solo column since it isn't one of the song's stems.
+function buildMicMixerRow() {
+  const row = document.createElement("div");
+  row.className = "stem";
+
+  const name = document.createElement("div");
+  name.className = "name";
+  name.textContent = "your mic (live)";
+
+  const mute = document.createElement("button");
+  mute.className = "toggle mute" + (!micMonitorOn ? " active" : "");
+  mute.textContent = "Mute";
+  mute.addEventListener("click", () => {
+    micMonitorOn = !micMonitorOn;
+    mute.classList.toggle("active", !micMonitorOn);
+    applyMicMonitor();
+  });
+
+  const spacer = document.createElement("div");   // keeps the grid's solo column aligned
+
+  const vol = document.createElement("input");
+  vol.className = "vol";
+  vol.type = "range"; vol.min = "0"; vol.max = "1"; vol.step = "0.01"; vol.value = String(micMonitorVolume);
+  const volVal = document.createElement("div");
+  volVal.className = "vol-val";
+  volVal.textContent = Math.round(micMonitorVolume * 100) + "%";
+  vol.addEventListener("input", () => {
+    micMonitorVolume = parseFloat(vol.value);
+    volVal.textContent = Math.round(micMonitorVolume * 100) + "%";
+    applyMicMonitor();
+  });
+
+  row.append(name, mute, spacer, vol, volVal);
+  micRowEl = row;
+  mixerEl.appendChild(row);
 }
 
 function setupVideo(hash) {
@@ -330,7 +390,7 @@ async function play(fromSeek) {
   startedAt = when;
   isPlaying = true;
   if (!fromSeek) takeArmed = true;   // a fresh ▶ press starts/continues a take
-  applyGains();                      // guide-vocal auto-mute may kick in
+  applyGains();
 
   if (hasVideo) {
     try { videoEl.currentTime = offset; await videoEl.play(); } catch (_) {}
@@ -513,7 +573,8 @@ async function micStart(deviceId) {
   mic.analyser = ctx.createAnalyser();
   mic.analyser.fftSize = 4096;   // ~85 ms window: reaches a low male voice (~85 Hz)
   mic.buf = new Float32Array(mic.analyser.fftSize);
-  mic.source.connect(mic.analyser);   // deliberately NOT to destination (no feedback)
+  mic.source.connect(mic.analyser);   // pitch-detection tap (not to destination)
+  mic.source.connect(monitorGain);    // live self-monitor tap, so you can hear yourself
   mic.on = true;
   mic.lastF = 0;
   micBtn.classList.add("active");
@@ -522,6 +583,7 @@ async function micStart(deviceId) {
   loadLatency();
   await populateDevices();
   applyGains();
+  applyMicMonitor();
 }
 
 function micStop() {
@@ -535,6 +597,7 @@ function micStop() {
   micReadEl.classList.remove("in-tune");
   calBtn.disabled = true;
   applyGains();
+  applyMicMonitor();
 }
 
 async function populateDevices() {

@@ -96,7 +96,13 @@
         <button id="trace-clear" class="btn btn-small" title="Clear the recorded trace and start fresh">Reset trace</button>
       </div>
       <p class="muted small mic-hint" id="mic-hint">
-        Use headphones — with speakers the mic hears the song, not you. The guide vocal mutes itself while you sing a take.
+        Use headphones — with speakers the mic picks up the backing track, causing feedback. Both
+        vocal tracks are mixer channels below: <b>lead vocal</b> is the recorded song vocal (on by
+        default, just like the other stems — mute it or turn it down when you want to sing without
+        the guide); <b>your mic</b> is your live voice, off by default. Only turn "your mic" on if
+        your input has no monitoring of its own — if your interface (e.g. an HX Stomp) already lets
+        you hear yourself directly, leave it off, or you'll hear a delayed, echoed second copy of
+        your voice on top of the real one.
       </p>
       <div id="mic-status" class="status error" hidden></div>
 
