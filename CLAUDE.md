@@ -58,7 +58,13 @@ any stem removed (e.g. mute the guitar to play along).
   with citations shown in the UI. **Octave folding** (default on) lets you sing in your own octave.
   A **click-based latency calibration** (stored per input device) makes timing feedback honest;
   uncalibrated takes get automatic lag compensation for pitch but no timing rules. Take summaries
-  persist to `takes.json` beside the stems (never raw traces).
+  persist to `takes.json` beside the stems. Each fresh ▶ press also records that pass's mic audio
+  (just the singer, never the mixed song) via `MediaRecorder`, uploaded alongside the grade and
+  saved to `storage/stems/<hash>/takes/<id>.webm`; the just-finished take plays back inline in the
+  Results card, and every "Previous takes" row with a recording gets a ▶ play / 🗑 delete control
+  (`GET`/`DELETE /api/takes/{hash}/recording|{id}`) — deleting removes both the history entry and
+  its audio file. Recordings live and die with the song's stems (same `purge_stems` cleanup as
+  everything else), and a 30-take cap evicts both the old entry and its audio together.
 - **Export** (Phase 6): **⬇ ZIP** of all stems (+ `analysis.json`/`melody.json`/`vocal.mid`) from
   both pages, and **⬇ Vocal MIDI** from the vocal page. In a browser these are direct downloads;
   inside the desktop window (WebView2 blocks downloads) the backend writes to `~/Downloads` instead
@@ -103,8 +109,10 @@ any stem removed (e.g. mute the guitar to play along).
 - **Vocal page frontend:** (Phase 6) `static/vocal.html` + `vocal.css` + `vocal.js` (page
   controller; audio engine copied from `app.js`, fixed at 1× speed) + `vocal-roll.js` (canvas piano
   roll, 8 s window, playhead pinned at 25 %) + `vocal-grade.js` (pure grading + coaching functions,
-  no DOM — testable headlessly with Deno). Grading is client-side; only take *summaries* go to the
-  backend (`GET/POST /api/takes/{hash}`).
+  no DOM — testable headlessly with Deno). Grading is client-side; each pass's mic recording
+  (`MediaRecorder`, singer only) uploads with the take summary as `multipart/form-data`
+  (`GET/POST /api/takes/{hash}`, `GET /api/takes/{hash}/recording/{id}`,
+  `DELETE /api/takes/{hash}/{id}`).
 
 ## Hardware
 - Machine has an **NVIDIA RTX 5080 (CUDA)** — Blackwell, sm_120. Demucs uses the GPU.
@@ -137,10 +145,11 @@ any stem removed (e.g. mute the guitar to play along).
   `app.py` close-prompt behavior unchanged): lead-vocal → MIDI melody extraction (torchcrepe on
   GPU, `backend/melody.py`), scrolling piano roll under the video, live mic pitch trace, loop A/B,
   take grading with a cited rule-based coaching engine (`static/vocal-grade.js`), per-device
-  latency calibration, take history (`takes.json`), and stems-ZIP / vocal-MIDI export
-  (`backend/export.py`) with a ⬇ ZIP button on both pages. New endpoints:
-  `POST /api/melody/{hash}`, `GET /api/melody/{hash}/midi` (+`/save`),
-  `GET /api/export/{hash}.zip`, `POST /api/export/{hash}/save`, `GET|POST /api/takes/{hash}`.
+  latency calibration, recorded/playable/deletable take history (`takes.json` + per-take
+  `takes/<id>.webm`), and stems-ZIP / vocal-MIDI export (`backend/export.py`) with a ⬇ ZIP button
+  on both pages. New endpoints: `POST /api/melody/{hash}`, `GET /api/melody/{hash}/midi` (+`/save`),
+  `GET /api/export/{hash}.zip`, `POST /api/export/{hash}/save`, `GET|POST /api/takes/{hash}`,
+  `GET /api/takes/{hash}/recording/{id}`, `DELETE /api/takes/{hash}/{id}`.
   New deps: `torchcrepe>=0.0.24`, `mido`.
 
 ## Important constraints

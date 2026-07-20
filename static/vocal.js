@@ -43,6 +43,7 @@ const mixerEl = document.getElementById("mixer");
 const resultsCard = document.getElementById("results-card");
 const gradeBadge = document.getElementById("grade-badge");
 const gradeSummary = document.getElementById("grade-summary");
+const takeAudioEl = document.getElementById("take-audio");
 const phraseListEl = document.getElementById("phrase-list");
 const adviceListEl = document.getElementById("advice-list");
 const takesHistoryEl = document.getElementById("takes-history");
@@ -389,7 +390,10 @@ async function play(fromSeek) {
   }
   startedAt = when;
   isPlaying = true;
-  if (!fromSeek) takeArmed = true;   // a fresh ▶ press starts/continues a take
+  if (!fromSeek) {
+    takeArmed = true;   // a fresh ▶ press starts/continues a take
+    startRecording();
+  }
   applyGains();
 
   if (hasVideo) {
@@ -481,6 +485,10 @@ function teardown() {
   roll.setMelody(null);
   take.samples = [];
   takeArmed = false;
+  if (recorder && recorder.state !== "inactive") { try { recorder.stop(); } catch (_) {} }
+  recorder = null;
+  recordedChunks = [];
+  setTakeAudio(null);
   clearLoop();
   practicePanel.hidden = true;
   resultsCard.hidden = true;
@@ -626,6 +634,62 @@ let take = { samples: [] };
 let takeArmed = false;
 let lastGradedCount = 0;
 
+// Recorded audio (just your mic, not the mixed song) for the current practice
+// pass — one MediaRecorder per fresh ▶ press, finalized on pause/song end and
+// paired with that pass's grade. `takeAudioUrl` is the object URL currently
+// loaded into the inline player, revoked whenever it's replaced.
+let recorder = null;
+let recordedChunks = [];
+let takeAudioUrl = null;
+
+function pickRecorderMime() {
+  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+  for (const c of candidates) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c)) return c;
+  }
+  return "";
+}
+
+function startRecording() {
+  if (!mic.on || !mic.stream || !melody) return;
+  if (recorder && recorder.state !== "inactive") { try { recorder.stop(); } catch (_) {} }
+  recordedChunks = [];
+  try {
+    const mime = pickRecorderMime();
+    recorder = mime ? new MediaRecorder(mic.stream, { mimeType: mime }) : new MediaRecorder(mic.stream);
+    recorder.ondataavailable = (e) => { if (e.data && e.data.size) recordedChunks.push(e.data); };
+    recorder.start();
+  } catch (_) { recorder = null; }
+}
+
+// Stop the current recorder (if any) and resolve its finished Blob.
+function stopRecording() {
+  const rec = recorder;
+  recorder = null;
+  if (!rec || rec.state === "inactive") return Promise.resolve(null);
+  const chunks = recordedChunks;
+  return new Promise((resolve) => {
+    rec.addEventListener("stop", () => resolve(chunks.length ? new Blob(chunks, { type: rec.mimeType || "audio/webm" }) : null), { once: true });
+    try { rec.stop(); } catch (_) { resolve(null); }
+  });
+}
+
+function setTakeAudio(blob, url) {
+  if (takeAudioUrl) { URL.revokeObjectURL(takeAudioUrl); takeAudioUrl = null; }
+  if (blob && blob.size) {
+    takeAudioUrl = URL.createObjectURL(blob);
+    takeAudioEl.src = takeAudioUrl;
+    takeAudioEl.hidden = false;
+  } else if (url) {
+    takeAudioEl.src = url;
+    takeAudioEl.hidden = false;
+  } else {
+    takeAudioEl.pause();
+    takeAudioEl.removeAttribute("src");
+    takeAudioEl.hidden = true;
+  }
+}
+
 traceClearBtn.addEventListener("click", () => {
   take.samples = [];
   lastGradedCount = 0;
@@ -768,9 +832,10 @@ async function calibrate() {
 }
 
 // ---------- Grading + results ----------
-function finishTake() {
-  if (!melody || take.samples.length < 100) return;
-  if (take.samples.length === lastGradedCount) return;   // nothing new since last grade
+async function finishTake() {
+  const blob = await stopRecording();   // always finalize, even if this pass won't grade
+
+  if (!melody || take.samples.length < 100 || take.samples.length === lastGradedCount) return;
   lastGradedCount = take.samples.length;
 
   const report = VocalGrade.gradeTake(melody, take.samples, {
@@ -778,28 +843,27 @@ function finishTake() {
     ignoreOctave: foldOctEl.checked,
   });
   if (!report) return;
-  renderReport(report);
+  renderReport(report, blob);
 
-  fetch("/api/takes/" + currentHash, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      take: {
-        when: new Date().toISOString(),
-        overall: Math.round(report.overall * 10) / 10,
-        letter: report.letter,
-        notesHit: report.notesHit,
-        notesTotal: report.notesTotal,
-        calibrated: report.calibrated,
-        ignoreOctave: report.fold,
-        phrases: report.phrases.map((p) => ({
-          start: Math.round(p.start * 100) / 100,
-          end: Math.round(p.end * 100) / 100,
-          score: Math.round(p.score),
-        })),
-      },
-    }),
-  }).then((r) => r.json()).then((d) => renderTakesHistory(d.takes)).catch(() => {});
+  const fd = new FormData();
+  fd.append("take", JSON.stringify({
+    when: new Date().toISOString(),
+    overall: Math.round(report.overall * 10) / 10,
+    letter: report.letter,
+    notesHit: report.notesHit,
+    notesTotal: report.notesTotal,
+    calibrated: report.calibrated,
+    ignoreOctave: report.fold,
+    phrases: report.phrases.map((p) => ({
+      start: Math.round(p.start * 100) / 100,
+      end: Math.round(p.end * 100) / 100,
+      score: Math.round(p.score),
+    })),
+  }));
+  if (blob && blob.size) fd.append("audio", blob, "take.webm");
+
+  fetch("/api/takes/" + currentHash, { method: "POST", body: fd })
+    .then((r) => r.json()).then((d) => renderTakesHistory(d.takes)).catch(() => {});
 }
 
 function loopPhrase(p) {
@@ -808,8 +872,9 @@ function loopPhrase(p) {
   if (!isPlaying) play();
 }
 
-function renderReport(report) {
+function renderReport(report, blob) {
   resultsCard.hidden = false;
+  setTakeAudio(blob);
   gradeBadge.textContent = `${report.letter} · ${Math.round(report.overall)}%`;
 
   const lagBit = report.calibrated
@@ -861,7 +926,9 @@ async function loadTakes(hash) {
   try {
     const r = await fetch("/api/takes/" + hash, { cache: "no-store" });
     const d = await r.json();
-    renderTakesHistory(d.takes || []);
+    const takes = d.takes || [];
+    renderTakesHistory(takes);
+    if (takes.length) resultsCard.hidden = false;   // surface prior takes even with no fresh grade yet
   } catch (_) { renderTakesHistory([]); }
 }
 
@@ -875,9 +942,36 @@ function renderTakesHistory(takes) {
     const row = document.createElement("div");
     row.className = "take-row";
     const when = t.when ? new Date(t.when).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
-    row.innerHTML = `<span>${escapeHtml(when)}</span><b>${escapeHtml(t.letter || "—")} · ${t.overall}%</b><span>${t.notesHit}/${t.notesTotal} notes</span>`;
+    row.innerHTML = `
+      <span>${escapeHtml(when)}</span>
+      <b>${escapeHtml(t.letter || "—")} · ${t.overall}%</b>
+      <span>${t.notesHit}/${t.notesTotal} notes</span>
+      <span class="take-actions">
+        ${t.hasRecording ? '<button class="take-play" title="Play this take back">▶</button>' : ""}
+        <button class="take-del" title="Delete this take">🗑</button>
+      </span>`;
+    if (t.hasRecording) {
+      row.querySelector(".take-play").addEventListener("click", () => playTakeRecording(t.id));
+    }
+    row.querySelector(".take-del").addEventListener("click", () => deleteTake(t.id));
     takesHistoryEl.appendChild(row);
   });
+}
+
+function playTakeRecording(id) {
+  if (!currentHash) return;
+  setTakeAudio(null, "/api/takes/" + currentHash + "/recording/" + id);
+  takeAudioEl.play().catch(() => {});
+  takeAudioEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function deleteTake(id) {
+  if (!currentHash) return;
+  try {
+    const r = await fetch("/api/takes/" + currentHash + "/" + id, { method: "DELETE" });
+    const d = await r.json();
+    renderTakesHistory(d.takes || []);
+  } catch (_) { /* non-fatal */ }
 }
 
 // ---------- Downloads ----------

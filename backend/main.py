@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import json
 import threading
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,10 +19,6 @@ from .gpu import verify_cuda
 
 class YouTubeRequest(BaseModel):
     url: str
-
-
-class TakeBody(BaseModel):
-    take: dict
 
 
 # GPU readiness, filled in by a background thread so startup never blocks on the
@@ -221,29 +218,75 @@ def _takes_path(file_hash: str) -> Path:
     return separation.stem_dir(file_hash) / "takes.json"
 
 
+def _recording_path(file_hash: str, take_id: str) -> Path:
+    return separation.stem_dir(file_hash) / "takes" / f"{take_id}.webm"
+
+
+def _load_takes(file_hash: str) -> list[dict]:
+    p = _takes_path(file_hash)
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+    except Exception:
+        return []
+
+
 @app.get("/api/takes/{file_hash}")
 async def takes_get(file_hash: str):
     """Practice-take history for the vocal page (lives + dies with the stems)."""
-    p = _takes_path(file_hash)
-    try:
-        return {"takes": json.loads(p.read_text(encoding="utf-8")) if p.exists() else []}
-    except Exception:
-        return {"takes": []}
+    return {"takes": _load_takes(file_hash)}
 
 
 @app.post("/api/takes/{file_hash}")
-async def takes_post(file_hash: str, body: TakeBody):
-    """Append one take summary (grade + per-phrase scores; never raw traces)."""
+async def takes_post(file_hash: str, take: str = Form(...), audio: UploadFile | None = File(None)):
+    """Append one take summary (grade + per-phrase scores), with an optional
+    recorded-audio clip of just the singer's mic (never the mixed song)."""
     if not separation.is_cached(file_hash):
         raise HTTPException(404, "Not separated yet.")
-    p = _takes_path(file_hash)
     try:
-        takes = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+        take_data = json.loads(take)
     except Exception:
-        takes = []
-    takes = (takes + [body.take])[-30:]
-    p.write_text(json.dumps(takes), encoding="utf-8")
+        raise HTTPException(400, "Invalid take payload.")
+
+    take_id = uuid.uuid4().hex[:12]
+    take_data["id"] = take_id
+    take_data["hasRecording"] = False
+    if audio is not None:
+        data = await audio.read()
+        if data:
+            rec_path = _recording_path(file_hash, take_id)
+            rec_path.parent.mkdir(parents=True, exist_ok=True)
+            rec_path.write_bytes(data)
+            take_data["hasRecording"] = True
+
+    takes = _load_takes(file_hash) + [take_data]
+    if len(takes) > 30:
+        evicted, takes = takes[:-30], takes[-30:]
+        for t in evicted:
+            if t.get("hasRecording") and t.get("id"):
+                _recording_path(file_hash, t["id"]).unlink(missing_ok=True)
+
+    _takes_path(file_hash).write_text(json.dumps(takes), encoding="utf-8")
     return {"takes": takes}
+
+
+@app.get("/api/takes/{file_hash}/recording/{take_id}")
+async def take_recording(file_hash: str, take_id: str):
+    """Stream back one take's recorded audio for in-app playback."""
+    p = _recording_path(file_hash, take_id)
+    if not p.exists():
+        raise HTTPException(404, "Recording not found.")
+    return FileResponse(p, media_type="audio/webm")
+
+
+@app.delete("/api/takes/{file_hash}/{take_id}")
+async def take_delete(file_hash: str, take_id: str):
+    """Delete one take (history entry + its recording, if any)."""
+    takes = _load_takes(file_hash)
+    remaining = [t for t in takes if t.get("id") != take_id]
+    if len(remaining) != len(takes):
+        _takes_path(file_hash).write_text(json.dumps(remaining), encoding="utf-8")
+    _recording_path(file_hash, take_id).unlink(missing_ok=True)
+    return {"takes": remaining}
 
 
 
