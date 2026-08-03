@@ -7,6 +7,8 @@ The Chrome extension talks to the same 127.0.0.1:8000 while the window is open.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -17,6 +19,13 @@ PORT = 8000
 URL = f"http://{HOST}:{PORT}"
 ROOT = Path(__file__).resolve().parent
 ICON = ROOT / "assets" / "icon.ico"  # Windows window icon must be .ico, not .png
+IS_MAC = sys.platform == "darwin"
+
+
+def _as_applescript_str(s: str) -> str:
+    """Build a safe AppleScript string literal (escape \\ and ", join lines with `return`)."""
+    parts = s.replace("\\", "\\\\").replace('"', '\\"').split("\n")
+    return " & return & ".join(f'"{p}"' for p in parts)
 
 
 def _healthz() -> dict | None:
@@ -67,7 +76,17 @@ def _icon_is_valid(path: Path) -> bool:
 
 
 def _error_box(message: str) -> None:
-    """Show a native message box (we run under pythonw, so there's no console)."""
+    """Show a native message box (we run windowless, so there's no console)."""
+    if IS_MAC:
+        try:
+            script = (
+                'display alert "Stem Practice — startup error" message '
+                + _as_applescript_str(message)
+            )
+            subprocess.run(["osascript", "-e", script], check=False)
+        except Exception:
+            pass
+        return
     try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(0, message, "Stem Practice — startup error", 0x10)
@@ -117,9 +136,28 @@ def main() -> None:
         background_color="#101218",  # no white flash while the page loads
     )
 
-    # On close, ask whether to keep the separated stems. "No" wipes the cache so
-    # nothing lingers on disk between sessions. Returning None lets the close proceed.
+    # On close, ask whether to keep the separated stems. Choosing to delete wipes the
+    # cache so nothing lingers on disk between sessions. Returning None lets the close proceed.
     def _on_closing(*_args, **_kwargs):
+        if IS_MAC:
+            script = (
+                "display dialog "
+                + _as_applescript_str(
+                    "Keep your separated stems for next time?\n\n"
+                    "Keep — keep them cached on disk.\n"
+                    "Delete — delete all cached stems now."
+                )
+                + ' with title "Stem Practice — closing" with icon note '
+                'buttons {"Delete", "Keep"} default button "Keep"'
+            )
+            try:
+                res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+                if res.returncode == 0 and "Delete" in res.stdout:
+                    _clear_stems()
+            except Exception:
+                pass
+            return  # allow the window to close
+
         MB_YESNO, MB_ICONQUESTION = 0x04, 0x20
         IDNO = 7
         try:

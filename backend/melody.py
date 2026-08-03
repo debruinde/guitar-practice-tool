@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from . import separation
+from . import config, separation
 
 # CREPE operates at 16 kHz; hop of 160 samples = 10 ms frames.
 SR = 16000
@@ -74,7 +74,9 @@ def _run_crepe(y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     import torch
     import torchcrepe
 
-    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    # torchcrepe takes a torch device string; "cuda" wants an index, "mps"/"cpu" don't.
+    d = config.device()
+    device = "cuda:0" if d == "cuda" else d
     audio = torch.from_numpy(y)[None]
     f0, periodicity = torchcrepe.predict(
         audio, SR, hop_length=HOP, fmin=FMIN, fmax=FMAX, model="full",

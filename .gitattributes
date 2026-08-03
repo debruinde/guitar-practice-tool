@@ -1,0 +1,9 @@
+# Shell scripts and the macOS double-click launcher must use LF line endings, or
+# the shebang breaks on macOS ("bad interpreter: /usr/bin/env bash^M"). Force it
+# regardless of the repo's core.autocrlf setting on Windows.
+*.sh        text eol=lf
+*.command   text eol=lf
+
+# Windows scripts stay CRLF.
+*.bat       text eol=crlf
+*.ps1       text eol=crlf

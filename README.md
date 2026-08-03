@@ -5,6 +5,9 @@ Local music-practice tool: upload a song, split it into instrument stems with
 sync with per-stem **mute / solo / volume** — so you can drop out the guitar (or any part) and
 play along. For `.mp4`, the video plays muted while the separated stems provide the sound.
 
+**Runs on Windows (NVIDIA CUDA) and macOS (Apple Silicon / Metal) from one codebase** — the app
+detects the right GPU at startup, so there's nothing to configure. See [Quick start](#quick-start).
+
 **Features:**
 - Local file upload (`.wav` / `.mp3` / `.mp4`) **and YouTube URL input** → separation → synced web player
 - For YouTube/`.mp4`, the video plays muted with the chosen stems removed
@@ -23,12 +26,41 @@ play along. For `.mp4`, the video plays muted while the separated stems provide 
   (plus the analysis/melody files) as one archive
 - **Chrome extension**: in-page stem removal directly on youtube.com
 
+## Quick start
+Same repo on either machine — clone it, run the one-time setup for your OS, then launch. The app
+auto-selects the GPU (NVIDIA CUDA on Windows, Apple Metal/MPS on a Mac), so no config is needed.
+
+**Windows (NVIDIA GPU):**
+```powershell
+git clone https://github.com/debruinde/guitar-practice-tool.git
+cd guitar-practice-tool
+powershell -ExecutionPolicy Bypass -File .\setup.ps1     # one-time: Python, ffmpeg, PyTorch cu128, Demucs
+.\.venv\Scripts\python.exe app.py                        # launch (or double-click serve.bat)
+```
+
+**macOS (Apple Silicon — M1/M2/M3/M4):**
+```bash
+git clone https://github.com/debruinde/guitar-practice-tool.git
+cd guitar-practice-tool
+bash setup.sh                # one-time: Homebrew deps, Python, PyTorch (Metal/MPS), Demucs
+open run.command             # launch — or just double-click run.command in Finder
+```
+> First launch takes a moment while the GPU is verified; the header pill goes green when ready.
+> On macOS, if the Mac GPU ever misbehaves on a song, launch with `STEM_DEVICE=cpu open run.command`
+> to force CPU. YouTube downloads need a cookies file on both platforms — see
+> [Making YouTube downloads work](#making-youtube-downloads-work).
+
 ## Requirements
-- Windows with an NVIDIA **Blackwell** GPU (built/tested on an RTX 5080). The GPU is mandatory —
-  the app fails loudly at startup if CUDA isn't usable.
-- `winget` (for the one-time setup). Everything else is installed by `setup.ps1`.
+The same codebase runs on two setups; it picks the right compute device automatically at startup.
+- **Windows** with an NVIDIA **Blackwell** GPU (built/tested on an RTX 5080). The GPU is mandatory
+  here — the app fails loudly at startup if CUDA isn't usable. Needs `winget` for the one-time setup.
+- **macOS on Apple Silicon** (built/tested on a Mac mini M4). Separation runs on the M4 GPU via
+  Apple **Metal/MPS** (with an automatic CPU fallback). Needs [Homebrew](https://brew.sh) for the
+  one-time setup.
 
 ## Setup
+
+### Windows (NVIDIA)
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
@@ -39,7 +71,24 @@ sm_120 / Blackwell), Demucs, and FastAPI.
 > pulls a CPU/older-CUDA wheel that won't run on this GPU, so torch is installed from the
 > `https://download.pytorch.org/whl/cu128` index.
 
+### macOS (Apple Silicon)
+```bash
+bash setup.sh
+```
+This uses Homebrew to install ffmpeg + Deno + Python 3.12, creates `.venv`, and installs **PyTorch
+with Metal/MPS support** (the default macOS wheels — *not* the cu128 index), Demucs, FastAPI, and the
+pywebview Cocoa backend. It prints `MPS available: True` when the M4 GPU is ready. If MPS ever
+misbehaves, set `STEM_DEVICE=cpu` in the environment to force CPU.
+
 ## Run
+
+### macOS
+Double-click **`run.command`** in Finder (drag it to the Dock to keep it handy). The native window
+opens at `127.0.0.1:8000`; the header pill shows *Starting GPU… → Backend running*. Closing the
+window stops the backend, and **on close you're asked whether to keep your separated stems** (Keep /
+Delete). Or run from a terminal: `.venv/bin/python app.py`.
+
+### Windows
 **Desktop app (recommended).** First time, create the desktop icon:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-shortcut.ps1
@@ -135,10 +184,11 @@ Cleanup is handled by `POST /api/discard/{id}`; the app uses `GET /api/storage` 
 `POST /api/storage/clear`.
 
 ## How it works
-- **Backend** (`backend/`): FastAPI. On startup `gpu.verify_cuda()` runs a real CUDA op and aborts
-  if the GPU isn't usable. `POST /api/upload` stores the file (cache key = SHA-256);
-  `POST /api/separate/{hash}` runs `python -m demucs -n htdemucs_6s --device cuda` and flattens the
-  6 stems into `storage/stems/<hash>/`. `POST /api/analyze/{hash}` detects the song's key and chord
+- **Backend** (`backend/`): FastAPI. On startup `gpu.verify_device()` runs a real op on the chosen
+  device (`config.device()` → CUDA on Windows, Metal/MPS on Apple Silicon, else CPU) and — on a
+  machine that should have CUDA — aborts if the GPU isn't usable. `POST /api/upload` stores the file
+  (cache key = SHA-256); `POST /api/separate/{hash}` runs Demucs (`htdemucs_6s`) on that device and
+  flattens the 6 stems into `storage/stems/<hash>/`. `POST /api/analyze/{hash}` detects the song's key and chord
   progression using librosa's beat-synchronous CQT chroma with a bass-driven root prior, then caches
   results (including the detected tempo and beat times used by the metronome) to `analysis.json`.
   Stems, analysis, and the original media are served back to the player.
@@ -154,10 +204,12 @@ Cleanup is handled by `POST /api/discard/{id}`; the app uses `GET /api/storage` 
 
 ## Project layout
 ```
-backend/     FastAPI app, GPU check, Demucs wrapper, analysis, melody extraction, ZIP export
-static/      index.html + app.js (guitar page), vocal.html + vocal*.js (vocal page), styles.css
-storage/     uploads/ and stems/<hash>/  (generated, gitignore-able)
-setup.ps1    one-time toolchain + venv install
+backend/       FastAPI app, device check, Demucs wrapper, analysis, melody extraction, ZIP export
+static/        index.html + app.js (guitar page), vocal.html + vocal*.js (vocal page), styles.css
+storage/       uploads/ and stems/<hash>/  (generated, gitignore-able)
+setup.ps1      one-time toolchain + venv install (Windows / NVIDIA)
+setup.sh       one-time toolchain + venv install (macOS / Apple Silicon)
+run.command    double-click launcher (macOS)
 ```
 
 ## Notes / scope

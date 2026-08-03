@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import analysis, config, export, melody, separation, youtube
-from .gpu import verify_cuda
+from .gpu import verify_device
 
 
 class YouTubeRequest(BaseModel):
@@ -27,9 +27,9 @@ GPU_STATUS: dict = {"ok": None, "name": None, "error": None}
 
 
 def _init_gpu() -> None:
-    """Verify CUDA + cap CPU threads off the request path (see GPU_STATUS)."""
+    """Verify the compute device + cap CPU threads off the request path (see GPU_STATUS)."""
     try:
-        name = verify_cuda()  # imports torch, runs a real kernel; fails loudly
+        name = verify_device()  # imports torch, runs a real kernel; fails loudly on bad CUDA
         import torch
         torch.set_num_threads(config.CPU_THREADS)  # don't peg every CPU core
         GPU_STATUS.update(ok=True, name=name)

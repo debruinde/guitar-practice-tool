@@ -114,16 +114,26 @@ any stem removed (e.g. mute the guitar to play along).
   (`GET/POST /api/takes/{hash}`, `GET /api/takes/{hash}/recording/{id}`,
   `DELETE /api/takes/{hash}/{id}`).
 
-## Hardware
-- Machine has an **NVIDIA RTX 5080 (CUDA)** — Blackwell, sm_120. Demucs uses the GPU.
-- Uses the **cu128** CUDA build of PyTorch (the only build with sm_120 support). GPU verification
-  (`torch.cuda.is_available()` + a real CUDA op) runs **in a background thread at startup** so the
-  window/page appears immediately; the result is exposed via `/healthz` (`gpu.ok`) and shown in the
-  header pill, and the first separation still fails loudly if the GPU is unusable. `torch` is imported
+## Hardware (cross-platform: Windows/CUDA + macOS/MPS)
+- The **same codebase** runs on two machines; the compute device is chosen at runtime by
+  `config.device()` (`cuda` → `mps` → `cpu`, cached, torch imported lazily), and verified by
+  `backend/gpu.py:verify_device()`. Windows-only vs. macOS-only code branches on `sys.platform`, so
+  each OS's behavior is unchanged by the other's paths.
+- **Windows dev box:** **NVIDIA RTX 5080 (CUDA)** — Blackwell, sm_120. Uses the **cu128** PyTorch
+  build (the only build with sm_120 support), installed by `setup.ps1` from the cu128 index. On this
+  machine a missing/broken CUDA (or a CPU-only wheel) **fails loudly** at startup — that's intended.
+- **Mac mini (Apple Silicon M4):** Demucs + torchcrepe run on the M4 GPU via **Metal/MPS** using the
+  default macOS PyTorch wheels (installed by `setup.sh`), with `PYTORCH_ENABLE_MPS_FALLBACK=1` for any
+  op Metal lacks and an automatic CPU fallback if MPS is unusable (CPU is acceptable here, not a hard
+  fail). `STEM_DEVICE=cpu` forces CPU. Launched by double-clicking `run.command` (pywebview → Cocoa/
+  WKWebView); the native dialogs (startup error, keep-stems-on-close) use `osascript`.
+- GPU verification runs **in a background thread at startup** so the window/page appears immediately;
+  the result is exposed via `/healthz` (`gpu.ok`) and shown in the header pill. `torch` is imported
   **lazily** (only when separating) — `backend.main` imports in ~0.3s, so the app launches fast.
-- On desktop-app close (`app.py`), a Yes/No prompt asks whether to keep the cached stems; **No** hits
-  `/api/storage/clear` to wipe them.
-- Separation takes only a few seconds per track; results are cached by file hash for instant replays.
+- On desktop-app close (`app.py`), a Keep/Delete prompt asks whether to keep the cached stems; Delete
+  hits `/api/storage/clear` to wipe them (Windows `MessageBoxW`, macOS `osascript`).
+- Separation takes only a few seconds per track (fastest on the 5080; still a short offline step on
+  the M4); results are cached by file hash for instant replays.
 
 ## Build plan (phased)
 - **Phase 1 (MVP) — DONE:** file upload (wav/mp3/mp4) → Demucs separation → web player with
