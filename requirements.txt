@@ -8,7 +8,10 @@ python-multipart
 demucs
 soundfile
 librosa
-yt-dlp
+# YouTube changes its player/signature scheme constantly; an out-of-date yt-dlp
+# fails with "HTTP Error 403: Forbidden" on the media download even though
+# extraction succeeds. Keep this floor moving and re-run setup if you see a 403.
+yt-dlp>=2026.7.4
 pywebview
 # Vocal practice (Phase 6): lead-vocal melody extraction + MIDI export.
 # torchcrepe>=0.0.24 is required for torch>=2.6 (weights_only torch.load default).
